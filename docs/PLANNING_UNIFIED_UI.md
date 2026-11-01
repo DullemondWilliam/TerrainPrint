@@ -188,7 +188,7 @@ dialogs and loses no hand-placed connector that still fits.
 | VisPy fails in a hidden page | Checked first in Phase 1. Fallback: build the 3D scene on first visit to Build. |
 | Reapplied connectors land in the wrong place | Held to the connector rules and flagged, never moved silently. |
 | Both pages hold large geometry at once | Measure with a full national session in Phase 3. |
-| Both pages write `project_config.local.json` | They write different keys except `print.scale`, which Phase 4 gives one owner. Confirm `update_local` merges rather than overwrites. |
+| Both pages write `project_config.local.json` | `update_local` re-reads the file and merges each value, so both can write. Only `print.scale` is contested in meaning, and Phase 4 gives it one owner. |
 | A second window of the same project is open | Out of scope; the file handoff means last save wins. |
 
 ## 8. Decisions taken
