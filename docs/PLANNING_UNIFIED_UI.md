@@ -3,7 +3,20 @@
 One window for the whole job, from a raw province to printable STLs, in place of
 two programs joined by a folder.
 
-**Status:** proposed; nothing is built yet.
+**Status:** in progress. The first step is built, and differs from Phases 0 to 3
+below: `UI_terrainprint.py` wraps the island editor only, with a project folder.
+
+- Inputs (provinces, surrounding regions, GeoTIFF) are named on a project page
+  and drawn on its map. They are recorded by path in `<project>/project.json`.
+- **Clean Up** opens a province in the embedded editor, a page rather than a tab.
+  Saves go to `<project>/cleaned/` with no dialog, and import is hidden there.
+- **Back to Project** shows the land removed and added against the original.
+- `LIB_project_state.py` tracks Raw, Cleaned and Missing so far. There are no
+  hashes yet, because nothing is built from the cleaned files.
+- The unsaved-edits prompt is in the wrapper. The standalone editor has none yet.
+
+The terrain editor is not yet in the wrapper, so the VisPy check in Phase 1 is
+still open.
 
 ## 1. The gap today
 

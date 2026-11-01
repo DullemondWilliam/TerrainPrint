@@ -47,6 +47,7 @@ through the whole workflow step by step.
 
 | Tool | What it is for |
 |---|---|
+| `UI_terrainprint.py` | New, and so far covers cleaning only. Keep a map's work in one project folder: choose the province, surrounding and GeoTIFF inputs, clean each province in the island editor, and see what changed against the original. |
 | `UI_island_editor.py` | Clean up one province so it can be printed: remove small islands, cut land too thin to print, merge and bridge islands, erase, remove lakes. A side panel marks thin land and necks at risk of breaking. |
 | `UI_terrain_editor.py` | The terrain pipeline in three tabs: **Import** the DEM and regions, define the **Borders**, and build the **STL**s, one province at a time or all at once with **Process All**. |
 | `ScreenRuler.py` | Optional. Measure your monitor's real pixel size, so the island editor's **Real Size** shows a province at its printed size. |

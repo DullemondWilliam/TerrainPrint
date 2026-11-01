@@ -629,6 +629,7 @@ class IslandEditor(QMainWindow):
         self.parts: list = []              # the document's polygon parts (islands)
         self.selected: list[int] = []      # indices into ``parts``
         self.source_path: Path | None = None
+        self.save_path: Path | None = None # where Save writes, set by a host window
         self.source_crs = None             # CRS to save back into
         self.source_attrs: dict = {}       # non-geometry fields of the source feature
         self.undo_stack = QUndoStack(self)
@@ -658,6 +659,7 @@ class IslandEditor(QMainWindow):
         #: while the necks are on screen and not a moment longer.
         self._stress_grid = None
         self._stress_again = False         # the document moved mid-measurement
+        self._stress_opened = None         # which opened file that run belongs to
         #: The thin land, and what it was measured on: the document by
         #: reference and the ground radius, which is what the measurement
         #: actually used -- turning the print scale changes the answer exactly
@@ -2735,6 +2737,7 @@ class IslandEditor(QMainWindow):
             self._stress_again = True
             return
         reused = self._stress_grid is not None
+        self._stress_opened = self.original_doc
         self._stress_thread = QThread(self)
         self._stress_worker = StressWorker(self.doc, self._stress_params(),
                                            grid=self._stress_grid)
@@ -2773,7 +2776,9 @@ class IslandEditor(QMainWindow):
 
     def _on_stress_done(self, report, seconds: float) -> None:
         self._end_stress()
-        self._stress_grid = report.grid
+        # A run that outlived its province left a raster of the wrong land.
+        same_file = self._stress_opened is self.original_doc
+        self._stress_grid = report.grid if same_file else None
         if not self.btn_stress.isChecked():
             # Switched off while it ran: drop the answer, and the raster with it.
             self._stress = self._stress_grid = None
@@ -3010,21 +3015,53 @@ class IslandEditor(QMainWindow):
         self._measure_stress()
 
     # -- load / save --------------------------------------------------------
+    @property
+    def dirty(self) -> bool:
+        """Whether the document holds edits no file has."""
+        return not self.undo_stack.isClean()
+
+    @property
+    def planning(self) -> bool:
+        """Whether a bridge plan is in flight, which would land on the document."""
+        return self._bridge_thread is not None
+
+    def pin_save_path(self, path) -> None:
+        """
+        Hand the choice of file to a host window: Save writes ``path``, no dialog.
+
+        Import goes with it. A file opened by hand would then be saved over
+        the province the host named, so the button, and its key, are hidden.
+        """
+        self.save_path = Path(path)
+        self.btn_import.hide()
+        self.btn_save.setText("Save")
+        self.btn_save.setToolTip("Write this province to the project folder.")
+        self._hint(self.btn_save, self.btn_save.shortcut())
+
     def import_geojson(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Import province GeoJSON", _dir_or_cwd(DEFAULT_LOAD_DIR),
             GEOJSON_FILTER)
-        if not path:
-            return
+        if path:
+            self.open_path(path)
+
+    def open_path(self, path, baseline=None) -> bool:
+        """
+        Load the province at ``path``, and say whether it loaded.
+
+        ``baseline`` is the file the scores and the ghost measure against, when
+        that is not the one being opened: a cleaned province reopened in a
+        project is still judged against its raw source, not against itself.
+        """
         try:
             gdf = gpd.read_file(path)
         except Exception as exc:
             QMessageBox.critical(self, "Import failed", str(exc))
-            return
+            return False
         if gdf.empty:
             QMessageBox.warning(self, "Nothing to show",
                                 "No features in that file.")
-            return
+            return False
 
         self.source_crs = gdf.crs
         geom_col = gdf.geometry.name
@@ -3042,7 +3079,7 @@ class IslandEditor(QMainWindow):
         if doc is None:
             QMessageBox.warning(self, "Nothing to show",
                                 "No polygon geometry in that file.")
-            return
+            return False
 
         self.source_path = Path(path)
         self.undo_stack.clear()
@@ -3052,8 +3089,8 @@ class IslandEditor(QMainWindow):
         # The baseline every score is measured against, and the only place it
         # is ever set: undo walks the document back through this value, and
         # saving does not move it, so "what have I given up?" stays a question
-        # about the file that was opened.
-        self.original_doc = doc
+        # about the file that was opened (or the one named as its baseline).
+        self.original_doc = self._read_baseline(baseline, doc)
         self._scores = self._scores_doc = self._scores_scale = None
         # Frame the whole province on load (subsequent redraws preserve the view).
         self._set_state(doc, [], preserve_view=False)
@@ -3063,17 +3100,38 @@ class IslandEditor(QMainWindow):
             f"Loaded {self.source_path.name}: "
             f"{landmass_count(self.doc)} landmass(es). "
             "Click islands to select; edit; undo/redo as needed.")
+        return True
+
+    def _read_baseline(self, path, doc):
+        """The shape at ``path`` in working metres, or ``doc`` if there is none."""
+        if path is None:
+            return doc
+        try:
+            gdf = gpd.read_file(path)
+            work = gdf.to_crs(EPSG_METRIC) if gdf.crs is not None else gdf
+            baseline = _as_multi(unary_union(list(work.geometry)))
+        except Exception as exc:
+            QMessageBox.warning(self, "No baseline",
+                                f"{exc}\n\nMeasuring against the opened file.")
+            return doc
+        return doc if baseline is None else baseline
 
     def save_geojson(self) -> None:
         if self.doc is None:
+            return
+        if self.save_path is not None:
+            self.save_to(self.save_path)
             return
         DEFAULT_SAVE_DIR.mkdir(parents=True, exist_ok=True)
         stem = self.source_path.stem if self.source_path else "province"
         default = str(DEFAULT_SAVE_DIR / f"{stem}.geojson")
         path, _ = QFileDialog.getSaveFileName(
             self, "Save province GeoJSON", default, GEOJSON_FILTER)
-        if not path:
-            return
+        if path:
+            self.save_to(path)
+
+    def save_to(self, path) -> bool:
+        """Write the province to ``path``, and say whether it was written."""
         row = dict(self.source_attrs)
         row["geometry"] = self.doc
         out = gpd.GeoDataFrame(
@@ -3085,9 +3143,10 @@ class IslandEditor(QMainWindow):
             out.to_file(path, driver="GeoJSON")
         except Exception as exc:
             QMessageBox.critical(self, "Save failed", str(exc))
-            return
+            return False
         self.undo_stack.setClean()
         self.status.setText(f"Saved {len(self.parts)} island(s) to {Path(path).name}.")
+        return True
 
     # -- status / title -----------------------------------------------------
     def _on_threshold(self, *_) -> None:
