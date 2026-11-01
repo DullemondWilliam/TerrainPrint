@@ -12,7 +12,7 @@ below: `UI_terrainprint.py` wraps the island editor only, with a project folder.
   and drawn on its map. They are recorded by path in `<project>/project.json`.
 - **Clean Up** opens a province in the embedded editor, a page rather than a tab.
   Saves go to `<project>/cleaned/` with no dialog, and import is hidden there.
-- **Back to Project** shows the land removed and added against the original.
+- **Save & Return** and **Discard & Return** show the land removed and added against the original.
 - `LIB_project_state.py` tracks Raw, Cleaned and Missing so far. There are no
   hashes yet, because nothing is built from the cleaned files.
 - The unsaved-edits prompt is in the wrapper. The standalone editor has none yet.

@@ -82,7 +82,8 @@ one to open it, press **New Project …** to make one in `Projects/`, or press
 **Close Project** returns to the list.
 
 In a project, choose the province files, the surrounding regions and the GeoTIFF.
-Select a province and press **Clean Up** to work on it in the island editor. **Back to Project** returns and shows the land removed and
+Select a province and press **Clean Up** to work on it in the island editor. **Save & Return** saves and comes back, and **Discard & Return** comes back without
+your unsaved edits. Either way the project shows the land removed and
 added against the original. Cleaned files are saved in `cleaned/` inside the
 project folder, and the input files are never changed. To start from provinces
 you have already cleaned, copy them into `cleaned/` under the same file names.

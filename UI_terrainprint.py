@@ -16,8 +16,8 @@ Workflow
    is the real one, whole, on the second page of this window. It opens the
    cleaned file if there is one and saves back to it with no dialog, and its
    scores are still measured against the raw source.
-4. **Back to Project** — return, saving or discarding unsaved edits, and the map
-   shows what the cleaning did: land removed, land added, and the figures beside
+4. **Save & Return** or **Discard & Return** — go back with or without the unsaved
+   edits. The map then shows what the cleaning did: land removed, land added, and the figures beside
    it. **Show Difference** brings that back for any cleaned province.
 5. **Close Project** — back to the start page.
 """
@@ -37,7 +37,7 @@ from matplotlib.patches import Patch
 from shapely.geometry import Point
 
 from PySide6.QtCore import QObject, QThread, Qt, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QGroupBox, QHBoxLayout,
                                QInputDialog, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMessageBox, QProgressBar, QPushButton,
@@ -66,6 +66,8 @@ GEOTIFF_FILTER = "GeoTIFF (*.tif *.tiff);;All files (*)"
 
 SURROUND_COLOUR = "#D5D8DC"   # regions drawn for context, never printed
 ADDED_COLOUR = "#27AE60"      # land the cleaning added
+GO_COLOUR = "#1E8449"         # a button that moves the work on
+DISCARD_COLOUR = "#C0392B"    # a button that throws work away
 RASTER_CMAP = "terrain"       # the GeoTIFF behind the map
 RASTER_RANGE_M = (-200.0, 3000.0)
 
@@ -82,6 +84,9 @@ READOUT_LINES = 7
 STATUS_MARKS = {RAW: "○", CLEANED: "●", MISSING: "⚠"}
 NO_PROJECTS = "No projects yet. Press New Project to make one."
 SOME_PROJECTS = "Double-click a project to open it."
+#: How much darker a coloured button gets under the mouse, and pressed (percent).
+HOVER_DARKER = 115
+PRESSED_DARKER = 130
 #: How much larger than the body text the start page's heading is.
 HEADING_POINT_BUMP = 10
 #: Longest text a side panel row is sized for.
@@ -236,6 +241,7 @@ class TerrainPrint(QMainWindow):
         self.btn_clean.setToolTip(
             "Open the selected province in the island editor, from its cleaned "
             "file if it has one. Saving writes to the project folder.")
+        self._colour_button(self.btn_clean, GO_COLOUR)
         self.btn_diff = QPushButton("Show Difference")
         self.btn_diff.setCheckable(True)
         self.btn_diff.setEnabled(False)
@@ -301,15 +307,26 @@ class TerrainPrint(QMainWindow):
         # -- the editor page ------------------------------------------------
         self.editor = IslandEditor()
         self.editor.windowTitleChanged.connect(self._update_title)
-        self.btn_back = QPushButton("Back to Project")
-        self.btn_back.clicked.connect(self.back_to_project)
-        self.btn_back.setToolTip(
-            "Return to the project and see what changed. Unsaved edits are "
-            "asked about first.")
+        self.btn_save_return = QPushButton("Save && Return")
+        self.btn_save_return.clicked.connect(self.save_and_return)
+        self.btn_save_return.setToolTip(
+            "Save this province to the project folder, return to the project "
+            "and see what changed.")
+        self._colour_button(self.btn_save_return, GO_COLOUR)
+        self.btn_discard_return = QPushButton("Discard && Return")
+        self.btn_discard_return.clicked.connect(self.discard_and_return)
+        self.btn_discard_return.setToolTip(
+            "Throw away the edits made since the last save and return to the "
+            "project. You are asked first if there are any.")
+        self._colour_button(self.btn_discard_return, DISCARD_COLOUR)
         self.lbl_editing = QLabel()
+        self.lbl_editing.setSizePolicy(QSizePolicy.Policy.Ignored,   # a long path
+                                       QSizePolicy.Policy.Preferred) # is cut off
         bar = QHBoxLayout()
         bar.setContentsMargins(8, 6, 8, 0)
-        bar.addWidget(self.btn_back)
+        bar.setSpacing(6)
+        bar.addWidget(self.btn_save_return)
+        bar.addWidget(self.btn_discard_return)
         bar.addWidget(self.lbl_editing, 1)
         editor_page = QWidget()
         column = QVBoxLayout(editor_page)
@@ -416,6 +433,23 @@ class TerrainPrint(QMainWindow):
         button.setEnabled(enabled)
         return button
 
+    @staticmethod
+    def _colour_button(button, colour: str) -> None:
+        """Fill ``button`` with ``colour``, greyed by the palette when disabled.
+
+        The text is set here, against the rule, because the fill is too: white
+        on this fill reads the same on any theme, and a theme's own may not.
+        """
+        hover = QColor(colour).darker(HOVER_DARKER).name()
+        pressed = QColor(colour).darker(PRESSED_DARKER).name()
+        button.setStyleSheet(
+            f"QPushButton {{ background-color: {colour}; color: white;"
+            f" border: 1px solid {pressed}; border-radius: 3px; padding: 3px 10px; }}"
+            f" QPushButton:hover {{ background-color: {hover}; }}"
+            f" QPushButton:pressed {{ background-color: {pressed}; }}"
+            " QPushButton:disabled { background-color: palette(button);"
+            " color: palette(mid); border-color: palette(mid); }")
+
     def _path_label(self, widest: str) -> QLabel:
         """A label for a chosen file, one width whatever it comes to hold."""
         label = QLabel()
@@ -433,8 +467,9 @@ class TerrainPrint(QMainWindow):
                                  (self.btn_clean, "C"),
                                  (self.btn_diff, "D"),
                                  # On the editor's page, whose keys are its own:
-                                 # this one has to clear all of those.
-                                 (self.btn_back, "Ctrl+B")):
+                                 # these have to clear all of those.
+                                 (self.btn_save_return, "Ctrl+B"),
+                                 (self.btn_discard_return, "Ctrl+Shift+B")):
             widget.setShortcut(QKeySequence(sequence))
             IslandEditor._hint(widget, widget.shortcut())
 
@@ -980,13 +1015,39 @@ class TerrainPrint(QMainWindow):
             return True
         return False
 
-    def back_to_project(self) -> None:
-        """Return to the project page and show what the cleaning did."""
+    def _can_leave_editor(self) -> bool:
+        """False while a bridge plan could still land on the document."""
         if self.editor.planning:
             self.editor.status.setText("Wait for the bridge plan to finish first.")
+            return False
+        return True
+
+    def save_and_return(self) -> None:
+        """Save the province, if the file lacks anything, and go back."""
+        if not self._can_leave_editor():
             return
-        if not self._settle_edits():
+        path = self.editor.save_path
+        if (self.editor.dirty or not path.is_file()) and not self.editor.save_to(path):
             return
+        self._return_to_project()
+
+    def discard_and_return(self) -> None:
+        """Go back without the unsaved edits, once sure that is meant."""
+        if not self._can_leave_editor():
+            return
+        if self.editor.dirty:
+            answer = QMessageBox.question(
+                self, "Discard edits",
+                f"Discard your unsaved edits to {self.editor.save_path.stem}?",
+                QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel)
+            if answer != QMessageBox.StandardButton.Discard:
+                return
+            self.editor.undo_stack.clear()
+        self._return_to_project()
+
+    def _return_to_project(self) -> None:
+        """Show the project page, and what the cleaning did."""
         self.stack.setCurrentWidget(self.project_page)
         self._fill_list()
         self._sync_buttons()

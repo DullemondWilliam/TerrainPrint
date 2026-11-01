@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QMessageBox, QPushButton
 
 import UI_terrainprint as M
 from lib.LIB_project_config import get, load_files, settings_files
-from lib.LIB_project_state import RAW
+from lib.LIB_project_state import CLEANED, RAW
 
 pytestmark = pytest.mark.usefixtures("qapp")
 
@@ -105,8 +105,7 @@ def clean_and_return(shell, qtbot):
     """Open the selected province, take its islet off, save, and come back."""
     shell.clean_up()
     remove_part(shell.editor, ISLET)
-    shell.editor.save_geojson()
-    shell.back_to_project()
+    shell.save_and_return()
     settle(qtbot, shell)
 
 
@@ -349,7 +348,7 @@ class TestIntoTheEditorAndBack:
 
     def test_returning_with_nothing_saved_stays_raw(self, project):
         project.clean_up()
-        project.back_to_project()
+        project.discard_and_return()
         assert project.project.status(project._source()) == RAW
         assert not project.btn_diff.isChecked()
 
@@ -364,39 +363,92 @@ class TestIntoTheEditorAndBack:
         clean_and_return(project, qtbot)
         project.clean_up()
         remove_part(project.editor, SKERRY)
-        project.editor.save_geojson()
-        project.back_to_project()
+        project.save_and_return()
         settle(qtbot, project)
         assert project.diff.removed_km2 == pytest.approx(125.0, rel=1e-3)
 
-    @pytest.mark.parametrize("button, saved", [
-        (QMessageBox.StandardButton.Save, True),
-        (QMessageBox.StandardButton.Discard, False)])
-    def test_unsaved_edits_are_asked_about(self, project, qtbot, monkeypatch, button, saved):
-        asked = answer(monkeypatch, button)
+    def test_save_and_return_writes_without_asking(self, project, qtbot, monkeypatch):
+        asked = answer(monkeypatch, QMessageBox.StandardButton.Cancel)
         project.clean_up()
         remove_part(project.editor, ISLET)
-        project.back_to_project()
+        project.save_and_return()
         settle(qtbot, project)
+        assert not asked
+        assert project.stack.currentWidget() is project.project_page
+        assert project.project.cleaned_path(project._source()).is_file()
+
+    def test_save_and_return_with_no_edits_marks_it_cleaned(self, project, qtbot):
+        project.clean_up()
+        project.save_and_return()
+        settle(qtbot, project)
+        assert project.project.status(project._source()) == CLEANED
+        assert project.diff.identical
+
+    def test_save_and_return_leaves_a_saved_file_alone(self, project, qtbot, monkeypatch):
+        clean_and_return(project, qtbot)
+        project.clean_up()
+        monkeypatch.setattr(project.editor, "save_to",
+                            lambda path: pytest.fail("rewrote the file"))
+        project.save_and_return()
+        assert project.stack.currentWidget() is project.project_page
+
+    def test_a_failed_save_stays_in_the_editor(self, project, monkeypatch):
+        project.clean_up()
+        remove_part(project.editor, ISLET)
+        monkeypatch.setattr(project.editor, "save_to", lambda path: False)
+        project.save_and_return()
+        assert project.stack.currentWidget() is project.editor_page
+
+    def test_discard_asks_and_writes_nothing(self, project, monkeypatch):
+        asked = answer(monkeypatch, QMessageBox.StandardButton.Discard)
+        project.clean_up()
+        remove_part(project.editor, ISLET)
+        project.discard_and_return()
         assert asked
         assert project.stack.currentWidget() is project.project_page
-        assert project.project.cleaned_path(project._source()).is_file() is saved
+        assert not project.project.cleaned_path(project._source()).exists()
+        assert not project.editor.dirty
 
-    def test_cancel_stays_in_the_editor(self, project, monkeypatch):
+    def test_discard_can_be_cancelled(self, project, monkeypatch):
         answer(monkeypatch, QMessageBox.StandardButton.Cancel)
         project.clean_up()
         remove_part(project.editor, ISLET)
-        project.back_to_project()
+        project.discard_and_return()
         assert project.stack.currentWidget() is project.editor_page
         assert project.editor.dirty
 
-    def test_a_failed_save_stays_in_the_editor(self, project, monkeypatch):
-        answer(monkeypatch, QMessageBox.StandardButton.Save)
-        monkeypatch.setattr(project.editor, "save_to", lambda path: False)
+    def test_discard_with_no_edits_does_not_ask(self, project, monkeypatch):
+        asked = answer(monkeypatch, QMessageBox.StandardButton.Cancel)
         project.clean_up()
-        remove_part(project.editor, ISLET)
-        project.back_to_project()
+        project.discard_and_return()
+        assert not asked
+        assert project.stack.currentWidget() is project.project_page
+
+    def test_discard_keeps_what_was_already_saved(self, project, qtbot, monkeypatch):
+        answer(monkeypatch, QMessageBox.StandardButton.Discard)
+        clean_and_return(project, qtbot)
+        project.clean_up()
+        remove_part(project.editor, SKERRY)
+        project.discard_and_return()
+        cleaned = project.project.cleaned_path(project._source())
+        assert len(gpd.read_file(cleaned).geometry[0].geoms) == 2
+
+    @pytest.mark.parametrize("leave", ["save_and_return", "discard_and_return"])
+    def test_a_running_bridge_plan_holds_both_buttons(self, project, monkeypatch, leave):
+        project.clean_up()
+        monkeypatch.setattr(type(project.editor), "planning", True)
+        getattr(project, leave)()
         assert project.stack.currentWidget() is project.editor_page
+
+    def test_the_buttons_read_as_one_ampersand(self, shell):
+        assert shell.btn_save_return.text().replace("&&", "&") == "Save & Return"
+        assert shell.btn_discard_return.text().replace("&&", "&") == "Discard & Return"
+
+    @pytest.mark.parametrize("button, colour", [("btn_clean", M.GO_COLOUR),
+                                                ("btn_save_return", M.GO_COLOUR),
+                                                ("btn_discard_return", M.DISCARD_COLOUR)])
+    def test_the_action_buttons_are_coloured(self, shell, button, colour):
+        assert f"background-color: {colour}" in getattr(shell, button).styleSheet()
 
     def test_closing_with_edits_can_be_cancelled(self, project, monkeypatch):
         answer(monkeypatch, QMessageBox.StandardButton.Cancel)
@@ -447,8 +499,7 @@ class TestDifferenceView:
 
     def test_an_identical_file_says_so(self, project, qtbot):
         project.clean_up()
-        project.editor.save_geojson()
-        project.back_to_project()
+        project.save_and_return()
         settle(qtbot, project)
         assert project.diff.identical
         assert "no difference" in project.status.text()
@@ -457,7 +508,8 @@ class TestDifferenceView:
 class TestKeys:
     def test_every_button_has_a_key_and_says_so(self, shell):
         for button in (shell.btn_new, shell.btn_open, shell.btn_close,
-                       shell.btn_provinces, shell.btn_surrounding, shell.btn_geotiff, shell.btn_clean, shell.btn_diff, shell.btn_back):
+                       shell.btn_provinces, shell.btn_surrounding, shell.btn_geotiff, shell.btn_clean, shell.btn_diff, shell.btn_save_return,
+                       shell.btn_discard_return):
             assert not button.shortcut().isEmpty()
             assert "Shortcut:" in button.toolTip()
 
@@ -514,7 +566,8 @@ class TestKeys:
                         if not b.shortcut().isEmpty()]
         assert len(project_keys) == len(set(project_keys))
         editor_keys = {b.shortcut().toString() for b in shell.editor.findChildren(QPushButton)}
-        assert shell.btn_back.shortcut().toString() not in editor_keys
+        assert shell.btn_save_return.shortcut().toString() not in editor_keys
+        assert shell.btn_discard_return.shortcut().toString() not in editor_keys
 
 
 class TestEditorSeams:
