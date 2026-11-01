@@ -39,6 +39,13 @@ def projects_dir(tmp_path, monkeypatch):
     return folder
 
 
+@pytest.fixture(autouse=True)
+def no_real_prompt(monkeypatch):
+    """A test left with unsaved edits is closed by pytest-qt, which would prompt."""
+    monkeypatch.setattr(M.QMessageBox, "question",
+                        lambda *a, **k: QMessageBox.StandardButton.Discard)
+
+
 def write_province(path, geom):
     frame = gpd.GeoDataFrame([{"name": path.stem, "geometry": geom}],
                              geometry="geometry", crs=CRS)
