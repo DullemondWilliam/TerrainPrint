@@ -6,6 +6,8 @@ two programs joined by a folder.
 **Status:** in progress. The first step is built, and differs from Phases 0 to 3
 below: `UI_terrainprint.py` wraps the island editor only, with a project folder.
 
+- The window opens on a start page listing the projects in `Projects/` and any
+  opened from elsewhere, with New Project and Open Folder.
 - Inputs (provinces, surrounding regions, GeoTIFF) are named on a project page
   and drawn on its map. They are recorded by path in `<project>/project.json`.
 - **Clean Up** opens a province in the embedded editor, a page rather than a tab.

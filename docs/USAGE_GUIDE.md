@@ -75,9 +75,14 @@ Start both editors from the project folder:
 ```
 
 To keep a map's cleaning in one place, start `UI_terrainprint.py` instead of the
-island editor. Choose a project folder, then the province files, the surrounding
-regions and the GeoTIFF. Select a province and press **Clean Up** to work on it
-in the island editor. **Back to Project** returns and shows the land removed and
+island editor. It opens on a list of your projects, showing how many provinces
+each has, how many are cleaned, its GeoTIFF and when it last changed. Double-click
+one to open it, press **New Project …** to make one in `Projects/`, or press
+**Open Folder …** to use a folder anywhere else, which then stays on the list.
+**Close Project** returns to the list.
+
+In a project, choose the province files, the surrounding regions and the GeoTIFF.
+Select a province and press **Clean Up** to work on it in the island editor. **Back to Project** returns and shows the land removed and
 added against the original. Cleaned files are saved in `cleaned/` inside the
 project folder, and the input files are never changed. To start from provinces
 you have already cleaned, copy them into `cleaned/` under the same file names.

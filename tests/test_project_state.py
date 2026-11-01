@@ -7,6 +7,7 @@ a cleaned province (LIB_province_diff), and the GeoTIFF preview
 """
 
 import json
+import os
 
 import geopandas as gpd
 import numpy as np
@@ -17,7 +18,8 @@ from shapely.geometry import MultiPolygon, Polygon, box
 
 from lib import LIB_raster_preview as preview
 from lib.LIB_project_state import (CLEANED, MISSING, RAW, Project, ProjectError,
-                                   open_project)
+                                   create_project, find_projects, open_project,
+                                   summarize_project)
 from lib.LIB_province_diff import diff_files, diff_provinces, read_province
 
 CRS = "EPSG:3347"
@@ -34,6 +36,76 @@ def write_province(path, geom, crs="EPSG:4326"):
                              geometry="geometry", crs=CRS)
     frame.to_crs(crs).to_file(path, driver="GeoJSON")
     return path
+
+
+class TestProjectList:
+    def inputs(self, tmp_path):
+        paths = [tmp_path / f"CAN_{name}.geojson" for name in "ABC"]
+        for path in paths:
+            path.write_text("{}", encoding="utf-8")
+        return paths
+
+    def test_a_summary_counts_the_provinces(self, tmp_path):
+        project = open_project(tmp_path / "map")
+        a, b, c = self.inputs(tmp_path)
+        project.set_provinces([a, b, c])
+        project.set_geotiff(tmp_path / "dem.tif")
+        project.cleaned_path(a).write_text("{}", encoding="utf-8")
+        c.unlink()
+        summary = summarize_project(project.folder)
+        assert (summary.provinces, summary.cleaned, summary.missing) == (3, 1, 1)
+        assert summary.geotiff == "dem.tif" and summary.problem is None
+
+    def test_a_summary_writes_nothing(self, tmp_path):
+        folder = tmp_path / "map"
+        folder.mkdir()
+        (folder / "project.json").write_text("{", encoding="utf-8")
+        assert summarize_project(folder).problem
+        assert [p.name for p in folder.iterdir()] == ["project.json"]
+
+    def test_only_projects_are_found_newest_first(self, tmp_path):
+        older = open_project(tmp_path / "older")
+        open_project(tmp_path / "newer")
+        (tmp_path / "plain").mkdir()
+        (tmp_path / "file.txt").write_text("", encoding="utf-8")
+        os.utime(older.folder / "project.json", (1_000, 1_000))
+        assert [s.folder.name for s in find_projects(tmp_path)] == ["newer", "older"]
+
+    def test_a_cleaned_file_counts_as_a_change(self, tmp_path):
+        project = open_project(tmp_path / "map")
+        (project.cleaned_dir / "CAN_A.geojson").write_text("{}", encoding="utf-8")
+        os.utime(project.folder / "project.json", (1_000, 1_000))
+        assert summarize_project(project.folder).changed > 1_000
+
+    def test_elsewhere_is_listed_once_and_a_lost_one_left_out(self, tmp_path):
+        root = tmp_path / "Projects"
+        here = open_project(root / "here")
+        away = open_project(tmp_path / "away")
+        found = find_projects(root, [str(away.folder), str(here.folder),
+                                     str(tmp_path / "gone")])
+        assert sorted(s.folder.name for s in found) == ["away", "here"]
+
+    def test_a_missing_root_is_an_empty_list(self, tmp_path):
+        assert find_projects(tmp_path / "none") == []
+
+    def test_create_makes_the_folder(self, tmp_path):
+        assert create_project(tmp_path / "Projects", "  Atlantic ").folder \
+            == tmp_path / "Projects" / "Atlantic"
+        assert (tmp_path / "Projects" / "Atlantic" / "project.json").is_file()
+
+    @pytest.mark.parametrize("name", ["", "   ", "a/b", "a\\b", "a:b", "..", "end.",
+                                      "con", "NUL.txt", "lpt1"])
+    def test_create_refuses_a_bad_name(self, tmp_path, name):
+        root = tmp_path / "Projects"
+        root.mkdir()
+        with pytest.raises(ProjectError):
+            create_project(root, name)
+        assert not list(root.iterdir())
+
+    def test_create_refuses_a_name_taken(self, tmp_path):
+        (tmp_path / "Atlantic").mkdir()
+        with pytest.raises(ProjectError, match="already exists"):
+            create_project(tmp_path, "Atlantic")
 
 
 class TestProject:

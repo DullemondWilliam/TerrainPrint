@@ -2,7 +2,8 @@
 LIB_project_state.py
 
 A project: one folder holding everything a map produces, and a note of the
-inputs it was made from.
+inputs it was made from.  New projects go in the repository's ``Projects``
+folder, though a project can live anywhere.
 
     <project>/
         project.json        the inputs, by path
@@ -20,6 +21,7 @@ inputs and added back finds its cleaned file again.
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -34,6 +36,11 @@ MANIFEST_VERSION = 1
 RAW = "Raw"                 # no cleaned file yet
 CLEANED = "Cleaned"         # a cleaned file exists
 MISSING = "Missing"         # the source file has gone
+
+#: What Windows will not take in a folder name.
+_BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL",
+                   *(f"{port}{n}" for port in ("COM", "LPT") for n in range(1, 10))}
 
 
 class ProjectError(Exception):
@@ -107,6 +114,90 @@ class Project:
             raise ProjectError(f"Cannot write {path}: {exc}") from exc
 
 
+@dataclass(frozen=True)
+class ProjectSummary:
+    """A project as the start page lists it."""
+    folder: Path
+    provinces: int = 0
+    cleaned: int = 0
+    missing: int = 0
+    geotiff: str | None = None          # the file's name
+    changed: float = 0.0                # when it was last saved, as a timestamp
+    problem: str | None = None          # why it cannot be opened
+
+
+def _read_manifest(folder: Path) -> Project:
+    """The project recorded in ``folder``; this writes nothing."""
+    manifest = folder / MANIFEST_NAME
+    project = Project(folder=folder)
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        project.provinces = [Path(p) for p in data["provinces"]]
+        project.surrounding = [Path(p) for p in data["surrounding"]]
+        project.geotiff = Path(data["geotiff"]) if data["geotiff"] else None
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ProjectError(f"Cannot read {manifest}: {exc}") from exc
+    return project
+
+
+def _last_change(folder: Path) -> float:
+    """When the manifest or a cleaned province was last written."""
+    times = [0.0]
+    for path in (folder / MANIFEST_NAME, *(folder / CLEANED_DIR).glob("*.geojson")):
+        try:
+            times.append(path.stat().st_mtime)
+        except OSError:
+            pass
+    return max(times)
+
+
+def summarize_project(folder) -> ProjectSummary:
+    """What ``folder`` holds.  Unlike opening it, this writes nothing."""
+    folder = Path(folder)
+    changed = _last_change(folder)
+    try:
+        project = _read_manifest(folder)
+    except ProjectError:
+        return ProjectSummary(folder, changed=changed,
+                              problem=f"{MANIFEST_NAME} cannot be read")
+    states = [project.status(source) for source in project.provinces]
+    return ProjectSummary(folder, len(states), states.count(CLEANED),
+                          states.count(MISSING),
+                          project.geotiff.name if project.geotiff else None, changed)
+
+
+def find_projects(root, elsewhere=()) -> list:
+    """
+    A summary of each project in ``root`` and ``elsewhere``, newest first.
+
+    ``root`` is searched one level down; ``elsewhere`` names project folders.
+    A folder that has gone is left out, so it is back if its drive comes back.
+    """
+    try:
+        folders = sorted(Path(root).iterdir())
+    except OSError:
+        folders = []
+    unique = {os.path.normcase(os.path.realpath(folder)): folder
+              for folder in (*folders, *map(Path, elsewhere))
+              if (folder / MANIFEST_NAME).is_file()}
+    return sorted(map(summarize_project, unique.values()),
+                  key=lambda summary: summary.changed, reverse=True)
+
+
+def create_project(root, name) -> Project:
+    """A new project in the folder ``root/name``, which must not exist yet."""
+    name = name.strip()
+    if not name:
+        raise ProjectError("Give the project a name.")
+    if (_BAD_NAME.search(name) or name.endswith(".")
+            or name.split(".")[0].upper() in _RESERVED_NAMES):
+        raise ProjectError(f"\"{name}\" cannot be used as a folder name.")
+    folder = Path(root) / name
+    if folder.exists():
+        raise ProjectError(f"{name} already exists in {root}.")
+    return open_project(folder)
+
+
 def open_project(folder) -> Project:
     """
     The project in ``folder``, which is made one if it is not one yet.
@@ -123,15 +214,7 @@ def open_project(folder) -> Project:
     except OSError as exc:
         raise ProjectError(f"Cannot use {folder}: {exc}") from exc
 
-    manifest = folder / MANIFEST_NAME
-    if not manifest.exists():
+    if not (folder / MANIFEST_NAME).exists():
         project.save()
         return project
-    try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
-        project.provinces = [Path(p) for p in data["provinces"]]
-        project.surrounding = [Path(p) for p in data["surrounding"]]
-        project.geotiff = Path(data["geotiff"]) if data["geotiff"] else None
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ProjectError(f"Cannot read {manifest}: {exc}") from exc
-    return project
+    return _read_manifest(folder)

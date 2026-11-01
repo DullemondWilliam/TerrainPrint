@@ -1,8 +1,8 @@
 """
 test_terrainprint.py
 
-The window around the island editor (UI_terrainprint.py): a project, its inputs
-on the map, into the editor and back, and the difference that shows afterwards.
+The window around the island editor (UI_terrainprint.py): the start page, a
+project, its inputs on the map, into the editor and back, and the difference that shows afterwards.
 """
 
 import geopandas as gpd
@@ -28,6 +28,15 @@ ISLET = box(X + 300_000, Y, X + 310_000, Y + 10_000)
 SKERRY = box(X + 300_000, Y + 50_000, X + 305_000, Y + 55_000)
 #: Long enough for a key's ``animateClick`` to have landed if it was going to.
 KEY_SETTLE_MS = 300
+
+
+@pytest.fixture(autouse=True)
+def projects_dir(tmp_path, monkeypatch):
+    """Keep the repository's Projects folder out of every test."""
+    folder = tmp_path / "Projects"
+    folder.mkdir()
+    monkeypatch.setattr(M, "PROJECTS_DIR", folder)
+    return folder
 
 
 def write_province(path, geom):
@@ -101,21 +110,100 @@ def clean_and_return(shell, qtbot):
     settle(qtbot, shell)
 
 
-class TestProjectPage:
-    def test_inputs_wait_for_a_project(self, shell):
-        assert not shell.grp_inputs.isEnabled()
-        assert not shell.btn_clean.isEnabled()
-        assert shell.status.text() == M.NOTHING_LOADED
+class TestStartPage:
+    def test_the_window_opens_on_the_start_page(self, shell):
+        assert shell.stack.currentWidget() is shell.start_page
+        assert shell.project is None
+        assert shell.project_list.count() == 0
+        assert shell.start_status.text() == M.NO_PROJECTS
+        assert shell.windowTitle() == "TerrainPrint"
 
-    def test_opening_a_folder_enables_the_inputs(self, shell, tmp_path):
-        assert shell.open_folder(tmp_path / "p")
-        assert shell.grp_inputs.isEnabled()
-        assert (tmp_path / "p" / "project.json").is_file()
+    def test_new_project_goes_in_projects_and_opens(self, shell, projects_dir,
+                                                    monkeypatch):
+        monkeypatch.setattr(M.QInputDialog, "getText", lambda *a: ("Atlantic", True))
+        shell.new_project()
+        assert (projects_dir / "Atlantic" / "project.json").is_file()
+        assert shell.stack.currentWidget() is shell.project_page
+        assert shell.project.folder.name == "Atlantic"
 
-    def test_the_project_is_remembered(self, shell, tmp_path):
+    def test_cancelling_the_name_makes_nothing(self, shell, projects_dir, monkeypatch):
+        monkeypatch.setattr(M.QInputDialog, "getText", lambda *a: ("Atlantic", False))
+        shell.new_project()
+        assert not list(projects_dir.iterdir())
+        assert shell.stack.currentWidget() is shell.start_page
+
+    def test_a_name_taken_is_refused_and_stays_on_the_list(self, shell, projects_dir,
+                                                           monkeypatch):
+        (projects_dir / "Atlantic").mkdir()
+        shown = []
+        monkeypatch.setattr(M.QMessageBox, "critical", lambda *a: shown.append(a[2]))
+        monkeypatch.setattr(M.QInputDialog, "getText", lambda *a: ("Atlantic", True))
+        shell.new_project()
+        assert "already exists" in shown[0]
+        assert shell.stack.currentWidget() is shell.start_page
+
+    def test_closing_comes_back_with_the_project_listed(self, project, qtbot):
+        project.close_project()
+        settle(qtbot, project)
+        assert project.stack.currentWidget() is project.start_page
+        assert project.project is None and project.province_list.count() == 0
+        assert project.layers.provinces == {}
+        text = project.project_list.item(0).text()
+        assert text.startswith("project\n2 provinces · 0 cleaned · no GeoTIFF")
+        assert project.start_status.text() == M.SOME_PROJECTS
+
+    def test_a_project_from_elsewhere_stays_listed(self, shell, tmp_path):
+        shell.open_folder(tmp_path / "away")
+        shell.open_folder(tmp_path / "away")
+        assert get("project.elsewhere", config=load_files(*settings_files())) \
+            == [str(tmp_path / "away")]
+        shell.close_project()
+        assert shell.project_list.count() == 1
+
+    def test_a_project_in_projects_is_not_recorded(self, shell, projects_dir):
+        shell.open_folder(projects_dir / "here")
+        assert get("project.elsewhere", config=load_files(*settings_files())) is None
+
+    def test_activating_a_row_opens_that_project(self, shell, projects_dir):
+        shell.open_folder(projects_dir / "here")
+        shell.close_project()
+        shell.project_list.itemActivated.emit(shell.project_list.item(0))
+        assert shell.project.folder == projects_dir / "here"
+        assert shell.stack.currentWidget() is shell.project_page
+
+    def test_a_damaged_project_is_listed_and_will_not_open(self, shell, projects_dir,
+                                                           monkeypatch):
+        (projects_dir / "bad").mkdir()
+        (projects_dir / "bad" / "project.json").write_text("{", encoding="utf-8")
+        shown = []
+        monkeypatch.setattr(M.QMessageBox, "critical", lambda *a: shown.append(a))
+        shell._fill_projects()
+        assert "cannot be read" in shell.project_list.item(0).text()
+        shell.project_list.itemActivated.emit(shell.project_list.item(0))
+        assert shown and shell.stack.currentWidget() is shell.start_page
+
+    def test_a_read_from_a_closed_project_changes_nothing(self, shell, qtbot, tmp_path,
+                                                          inputs):
         shell.open_folder(tmp_path / "p")
-        assert get("project.last", config=load_files(*settings_files())) \
-            == str(tmp_path / "p")
+        shell.set_inputs(provinces=[inputs["province"]])
+        shell.close_project()
+        settle(qtbot, shell)
+        assert shell.layers.provinces == {}
+
+    def test_closing_clears_a_difference_on_show(self, project, qtbot):
+        clean_and_return(project, qtbot)
+        assert project.btn_diff.isChecked()
+        project.close_project()
+        settle(qtbot, project)
+        assert not project.btn_diff.isChecked() and project.diff is None
+
+
+class TestProjectPage:
+    def test_opening_a_folder_shows_the_project(self, shell, tmp_path):
+        assert shell.open_folder(tmp_path / "p")
+        assert shell.stack.currentWidget() is shell.project_page
+        assert not shell.btn_clean.isEnabled()
+        assert (tmp_path / "p" / "project.json").is_file()
 
     def test_a_bad_project_is_reported_and_changes_nothing(self, shell, tmp_path,
                                                           monkeypatch):
@@ -368,10 +456,29 @@ class TestDifferenceView:
 
 class TestKeys:
     def test_every_button_has_a_key_and_says_so(self, shell):
-        for button in (shell.btn_folder, shell.btn_provinces, shell.btn_surrounding,
-                       shell.btn_geotiff, shell.btn_clean, shell.btn_diff, shell.btn_back):
+        for button in (shell.btn_new, shell.btn_open, shell.btn_close,
+                       shell.btn_provinces, shell.btn_surrounding, shell.btn_geotiff, shell.btn_clean, shell.btn_diff, shell.btn_back):
             assert not button.shortcut().isEmpty()
             assert "Shortcut:" in button.toolTip()
+
+    def test_ctrl_n_works_on_the_start_page_only(self, project, qtbot, monkeypatch):
+        asked = []
+        monkeypatch.setattr(M.QInputDialog, "getText",
+                            lambda *a: asked.append(a) or ("", False))
+        qtbot.keyClick(project.canvas, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
+        qtbot.wait(KEY_SETTLE_MS)
+        assert asked == []
+        project.close_project()
+        settle(qtbot, project)
+        qtbot.keyClick(project.project_list, Qt.Key.Key_N,
+                       Qt.KeyboardModifier.ControlModifier)
+        qtbot.wait(KEY_SETTLE_MS)
+        assert len(asked) == 1
+
+    def test_ctrl_w_closes_the_project(self, project, qtbot):
+        qtbot.keyClick(project.canvas, Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier)
+        qtbot.wait(KEY_SETTLE_MS)
+        assert project.stack.currentWidget() is project.start_page
 
     def test_c_opens_from_the_list(self, project, qtbot):
         project.province_list.setFocus()

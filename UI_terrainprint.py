@@ -6,9 +6,10 @@ that gives it somewhere to work.
 
 Workflow
 --------
-1. **Project Folder …** — choose a folder. Everything the map produces is saved
-   there (see ``LIB_project_state``); an empty folder becomes a new project and
-   a project folder opens where it was left.
+1. **The start page** — lists the projects in ``Projects`` and any opened from
+   elsewhere, with how far each has got. Double-click one to open it where it
+   was left, or use **New Project …** or **Open Folder …**. Everything a map
+   produces is saved in its project folder (see ``LIB_project_state``).
 2. **Provinces … / Surrounding … / GeoTIFF …** — name the inputs. Each replaces
    what it held. They stay where they are and are drawn together on the map.
 3. **Clean Up** — take the selected province into the island editor. The editor
@@ -18,12 +19,14 @@ Workflow
 4. **Back to Project** — return, saving or discarding unsaved edits, and the map
    shows what the cleaning did: land removed, land added, and the figures beside
    it. **Show Difference** brings that back for any cleaned province.
+5. **Close Project** — back to the start page.
 """
 
 import logging
 import sys
 import threading
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 import geopandas as gpd
@@ -36,15 +39,15 @@ from shapely.geometry import Point
 from PySide6.QtCore import QObject, QThread, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QGroupBox, QHBoxLayout,
-                               QLabel, QListWidget, QMainWindow, QMessageBox,
-                               QProgressBar, QPushButton, QSizePolicy,
-                               QStackedWidget, QVBoxLayout, QWidget)
+                               QInputDialog, QLabel, QListWidget, QListWidgetItem,
+                               QMainWindow, QMessageBox, QProgressBar, QPushButton,
+                               QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from lib.LIB_island_merging import _polygons
 from lib.LIB_project_config import get as cfg, load_files, settings_files
 from lib.LIB_project_config import update_local
 from lib.LIB_project_state import (CLEANED, MISSING, RAW, ProjectError,
-                                   open_project)
+                                   create_project, find_projects, open_project)
 from lib.LIB_province_diff import diff_files, read_province
 from lib.LIB_raster_preview import PreviewCancelled, raster_preview
 from UI_island_editor import (DEFAULT_LOAD_DIR, EDGE_COLOUR, EPSG_METRIC,
@@ -56,6 +59,8 @@ from UI_island_editor import (DEFAULT_LOAD_DIR, EDGE_COLOUR, EPSG_METRIC,
 log = logging.getLogger(__name__)
 
 _ROOT = Path(__file__).resolve().parent
+#: Where new projects go.
+PROJECTS_DIR = _ROOT / "Projects"
 
 GEOTIFF_FILTER = "GeoTIFF (*.tif *.tiff);;All files (*)"
 
@@ -75,7 +80,10 @@ READOUT_LINES = 7
 
 #: How a status reads in the province list: never by colour alone.
 STATUS_MARKS = {RAW: "○", CLEANED: "●", MISSING: "⚠"}
-NOTHING_LOADED = "Choose a project folder to begin."
+NO_PROJECTS = "No projects yet. Press New Project to make one."
+SOME_PROJECTS = "Double-click a project to open it."
+#: How much larger than the body text the start page's heading is.
+HEADING_POINT_BUMP = 10
 #: Longest text a side panel row is sized for.
 PANEL_WIDEST = "● Newfoundland and Labrador — Cleaned …"
 FOLDER_WIDEST = "C:/Users/someone/Documents/A Project Folder"
@@ -103,6 +111,21 @@ def load_map(provinces, surrounding, crs, cancelled=lambda: False) -> MapLayers:
             except Exception as exc:
                 layers.problems.append(f"{Path(path).name}: {exc}")
     return layers
+
+
+def project_stats(summary) -> str:
+    """One project's line on the start page."""
+    if summary.problem:
+        return f"⚠ {summary.problem}"
+    count = summary.provinces
+    parts = [f"{count} province{'' if count == 1 else 's'}",
+             f"{summary.cleaned} cleaned"]
+    if summary.missing:
+        parts.append(f"⚠ {summary.missing} missing")
+    parts.append(summary.geotiff or "no GeoTIFF")
+    changed = datetime.fromtimestamp(summary.changed)
+    parts.append(f"changed {changed.day} {changed:%b %Y}")
+    return " · ".join(parts)
 
 
 def load_diff(original, cleaned, crs, cancelled=lambda: False):
@@ -169,11 +192,9 @@ class TerrainPrint(QMainWindow):
         self.ax = self.figure.add_axes([0, 0, 1, 1])
         self._style_axis()
 
-        self.btn_folder = self._button("Project Folder …", self.choose_folder)
-        self.btn_folder.setToolTip(
-            "Choose where this map's work is kept. An empty folder becomes a "
-            "new project, and a project folder opens where it was left.\n\n"
-            "Cleaned provinces are saved in it. The input files are not moved.")
+        self.btn_close = self._button("Close Project", self.close_project)
+        self.btn_close.setToolTip(
+            "Go back to the list of projects. This project stays as it is.")
         self.lbl_folder = self._path_label(FOLDER_WIDEST)
         self.btn_provinces = self._button("Provinces …", self.choose_provinces)
         self.btn_provinces.setToolTip(
@@ -195,7 +216,7 @@ class TerrainPrint(QMainWindow):
             "is kept in the project folder.")
         self.lbl_geotiff = self._path_label(GEOTIFF_WIDEST)
 
-        self.grp_project = self._group("Project", self.btn_folder, self.lbl_folder)
+        self.grp_project = self._group("Project", self.btn_close, self.lbl_folder)
         self.grp_inputs = self._group(
             "Inputs", self.btn_provinces, self.lbl_provinces, self.btn_surrounding,
             self.lbl_surrounding, self.btn_geotiff, self.lbl_geotiff)
@@ -257,7 +278,7 @@ class TerrainPrint(QMainWindow):
         middle.addWidget(self.side)
         root.addLayout(middle, 1)
 
-        self.status = QLabel(NOTHING_LOADED)
+        self.status = QLabel()
         self.status.setMinimumWidth(0)
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored,
                                   QSizePolicy.Policy.Preferred)
@@ -297,7 +318,9 @@ class TerrainPrint(QMainWindow):
         column.addLayout(bar)
         column.addWidget(self.editor, 1)
 
+        self.start_page = self._build_start_page()
         self.stack = QStackedWidget()
+        self.stack.addWidget(self.start_page)
         self.stack.addWidget(page)
         self.stack.addWidget(editor_page)
         self.setCentralWidget(self.stack)
@@ -321,6 +344,58 @@ class TerrainPrint(QMainWindow):
         self._wire_shortcuts()
         self._sync_buttons()
         self._update_title()
+        self._fill_projects()
+
+    def _build_start_page(self) -> QWidget:
+        """The projects, and the ways to start another."""
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(8, 6, 8, 4)
+        root.setSpacing(4)
+
+        heading = QLabel("TerrainPrint")
+        font = heading.font()
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() + HEADING_POINT_BUMP)
+        heading.setFont(font)
+        root.addWidget(heading)
+
+        self.btn_new = self._button("New Project …", self.new_project)
+        self.btn_new.setToolTip(
+            "Name a new project. It gets its own folder in Projects, and "
+            "everything the map produces is saved there.")
+        self.btn_open = self._button("Open Folder …", self.choose_folder)
+        self.btn_open.setToolTip(
+            "Choose a project folder anywhere on this computer. It stays in "
+            "this list afterwards. A folder that is not a project becomes one.")
+        self.grp_start = QGroupBox("Start")
+        column = QVBoxLayout(self.grp_start)
+        column.setContentsMargins(8, 2, 8, 4)
+        column.setSpacing(4)
+        column.addWidget(self.btn_new)
+        column.addWidget(self.btn_open)
+        column.addStretch(1)
+
+        self.project_list = QListWidget()
+        self.project_list.setSpacing(2)
+        self.project_list.setToolTip(
+            "Every project in Projects and any opened from elsewhere, latest "
+            "first. Double-click one to open it where it was left.")
+        self.project_list.itemActivated.connect(self._on_project_activated)
+        self.grp_projects = QGroupBox("Projects")
+        column = QVBoxLayout(self.grp_projects)
+        column.setContentsMargins(8, 2, 8, 4)
+        column.addWidget(self.project_list)
+
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(self.grp_start)
+        row.addWidget(self.grp_projects, 1)
+        root.addLayout(row, 1)
+
+        self.start_status = QLabel()
+        root.addWidget(self.start_status)
+        return page
 
     # -- construction helpers ----------------------------------------------
     @staticmethod
@@ -349,7 +424,9 @@ class TerrainPrint(QMainWindow):
 
     def _wire_shortcuts(self) -> None:
         """Every button's key, in one table so a clash shows at a glance."""
-        for widget, sequence in ((self.btn_folder, "Ctrl+O"),
+        for widget, sequence in ((self.btn_new, "Ctrl+N"),
+                                 (self.btn_open, "Ctrl+O"),
+                                 (self.btn_close, "Ctrl+W"),
                                  (self.btn_provinces, "Ctrl+P"),
                                  (self.btn_surrounding, "Ctrl+Shift+P"),
                                  (self.btn_geotiff, "Ctrl+G"),
@@ -373,12 +450,54 @@ class TerrainPrint(QMainWindow):
         self.ax.set_xticks([])
         self.ax.set_yticks([])
 
-    # -- project and inputs -------------------------------------------------
+    # -- the start page -----------------------------------------------------
+    @staticmethod
+    def _elsewhere() -> list:
+        """The project folders opened from outside ``PROJECTS_DIR``."""
+        return cfg("project.elsewhere", [], config=load_files(*settings_files()))
+
+    def _fill_projects(self) -> None:
+        """Rewrite the list of projects from what is on disk."""
+        self.project_list.clear()
+        for summary in find_projects(PROJECTS_DIR, self._elsewhere()):
+            item = QListWidgetItem(f"{summary.folder.name}\n{project_stats(summary)}")
+            item.setData(Qt.ItemDataRole.UserRole, str(summary.folder))
+            item.setToolTip(str(summary.folder))
+            self.project_list.addItem(item)
+        self.start_status.setText(SOME_PROJECTS if self.project_list.count()
+                                  else NO_PROJECTS)
+
+    def _on_project_activated(self, item) -> None:
+        self.open_folder(item.data(Qt.ItemDataRole.UserRole))
+
+    def new_project(self) -> None:
+        name, accepted = QInputDialog.getText(self, "New project", "Project name")
+        if not accepted:
+            return
+        try:
+            project = create_project(PROJECTS_DIR, name)
+        except ProjectError as exc:
+            QMessageBox.critical(self, "Project failed", str(exc))
+            return
+        self.open_folder(project.folder)
+
     def choose_folder(self) -> None:
-        start = str(self.project.folder.parent) if self.project else str(Path.cwd())
-        folder = QFileDialog.getExistingDirectory(self, "Project folder", start)
+        folder = QFileDialog.getExistingDirectory(
+            self, "Project folder", _dir_or_cwd(PROJECTS_DIR))
         if folder:
             self.open_folder(folder)
+
+    # -- project and inputs -------------------------------------------------
+    def _forget_project(self) -> None:
+        """Drop what the window holds of a project; its work stops counting."""
+        for job in self._jobs:
+            job.cancel.set()
+        self._latest.clear()
+        self._diffs.clear()
+        self.diff = self.diff_stem = None
+        self.raster = None
+        self.layers = MapLayers()
+        self._framed = None
 
     def open_folder(self, folder) -> bool:
         """Open the project in ``folder``, making it one if need be."""
@@ -387,26 +506,38 @@ class TerrainPrint(QMainWindow):
         except ProjectError as exc:
             QMessageBox.critical(self, "Project failed", str(exc))
             return False
-        for job in self._jobs:             # work for the last project stops counting
-            job.cancel.set()
-        self._latest.clear()
+        self._forget_project()
         self.project = project
-        self._diffs.clear()
-        self.diff = self.diff_stem = None
-        self.raster = None
-        self.layers = MapLayers()
-        self._framed = None
-        update_local("project.last", str(project.folder))
+        self._remember(project.folder)
         self._fill_list()
         self._read_map()
         self._read_raster()
         self._show_inputs()
         self._sync_buttons()
+        self.stack.setCurrentWidget(self.project_page)
         self._update_title()
         self.status.setText(f"Opened the project in {project.folder.name}."
                             if project.provinces else
                             "Project ready. Choose the province files next.")
         return True
+
+    def _remember(self, folder: Path) -> None:
+        """Keep a project from outside ``PROJECTS_DIR`` in the list."""
+        known = self._elsewhere()
+        if folder.resolve().parent != PROJECTS_DIR.resolve() and str(folder) not in known:
+            update_local("project.elsewhere", [*known, str(folder)])
+
+    def close_project(self) -> None:
+        """Go back to the start page."""
+        self._forget_project()
+        self.project = None
+        self._fill_list()
+        self._sync_buttons()
+        self._refresh_view()
+        self._fill_projects()
+        self.stack.setCurrentWidget(self.start_page)
+        self._update_title()
+        self.project_list.setFocus()
 
     def _input_dir(self, paths, fallback: Path) -> str:
         return str(paths[0].parent) if paths else _dir_or_cwd(fallback)
@@ -472,8 +603,9 @@ class TerrainPrint(QMainWindow):
         current = self._source()
         self.province_list.blockSignals(True)
         self.province_list.clear()
-        row = 0 if self.project.provinces else -1
-        for index, source in enumerate(self.project.provinces):
+        provinces = self.project.provinces if self.project else []
+        row = 0 if provinces else -1
+        for index, source in enumerate(provinces):
             status = self.project.status(source)
             self.province_list.addItem(
                 f"{STATUS_MARKS[status]} {source.stem} — {status}")
@@ -870,7 +1002,6 @@ class TerrainPrint(QMainWindow):
     # -- window -------------------------------------------------------------
     def _sync_buttons(self) -> None:
         """Every enabled state, derived from the window's state."""
-        self.grp_inputs.setEnabled(self.project is not None)
         source = self._source()
         status = self.project.status(source) if source else None
         self.btn_clean.setEnabled(status in (RAW, CLEANED))
@@ -879,10 +1010,13 @@ class TerrainPrint(QMainWindow):
         self.btn_diff.setEnabled(status == CLEANED)
 
     def _update_title(self, *_) -> None:
+        if self.project is None:
+            self.setWindowTitle("TerrainPrint")
+            return
         if self.stack.currentWidget() is self.editor_page:
             name = f"{self.editor.source_path.stem}{' *' if self.editor.dirty else ''}"
         else:
-            name = self.project.folder.name if self.project else "(no project)"
+            name = self.project.folder.name
         self.setWindowTitle(f"TerrainPrint — {name}")
 
     def closeEvent(self, event) -> None:
@@ -909,9 +1043,6 @@ def main() -> int:
     app = QApplication(sys.argv)
     window = TerrainPrint()
     window.show()
-    last = cfg("project.last", config=load_files(*settings_files()))
-    if last and Path(last).is_dir():
-        window.open_folder(last)
     return app.exec()
 
 

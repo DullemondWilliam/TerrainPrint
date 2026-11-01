@@ -21,6 +21,7 @@ TerrainPrint/
 │   ├── Canada120m-3347/               # The DEM reprojected to the print CRS
 │   ├── Border/                        # Saved borders, connectors and splits
 │   └── STL/                           # The STLs to print
+├── Projects/                          # One folder per project; only its README is tracked
 ├── docs/                              # Usage guide, tool guides, design notes
 ├── harnesses/                         # One inspection window per library
 ├── lib/                               # The libraries, imported as lib.LIB_*
