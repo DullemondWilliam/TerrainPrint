@@ -67,7 +67,12 @@ def _polygonal_parts(geom):
     if geom.geom_type == "MultiPolygon":
         return list(geom.geoms)
     if geom.geom_type == "GeometryCollection":
-        return [g for g in geom.geoms if g.geom_type == "Polygon"]
+        # Into every member: make_valid hands back a MultiPolygon *inside* a
+        # collection, and taking only bare Polygons from it lost the whole shape.
+        parts = []
+        for g in geom.geoms:
+            parts.extend(_polygonal_parts(g))
+        return parts
     return []
 
 
