@@ -1,8 +1,8 @@
 """
 UI_terrainprint.py
 
-The front of the pipeline: one window around the island editor, and the project
-that gives it somewhere to work.
+One window for the whole pipeline: the island editor and the terrain editor, and
+the project that gives them somewhere to work.
 
 Workflow
 --------
@@ -19,10 +19,19 @@ Workflow
 4. **Save & Return** or **Discard & Return** — go back with or without the unsaved
    edits. The map then shows what the cleaning did: land removed, land added, and the figures beside
    it. **Show Difference** brings that back for any cleaned province.
-5. **Close Project** — back to the start page.
+5. **Build STLs** — take the project into the terrain editor, also the real one,
+   whole, on its own page. It reads each province's cleaned file, or its source
+   if it has none, with the surrounding regions and the GeoTIFF. **Process All**
+   writes to ``stl``.
+6. **Back to Project** — saves the borders in ``borders``, with the SHA-256 of each
+   file they came from. They are loaded on the way back in. If a province has
+   changed since, they stay in use and the page says so until **Reload Provinces**
+   is pressed, because defining borders again loses connectors placed by hand.
+7. **Close Project** — back to the start page.
 """
 
 import logging
+import shutil
 import sys
 import threading
 from dataclasses import dataclass, field
@@ -31,6 +40,7 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
+import vispy
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import Patch
@@ -43,11 +53,14 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGroupBox, QHBoxLayout
                                QMainWindow, QMessageBox, QProgressBar, QPushButton,
                                QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
+from lib.LIB_border_plan import read_borders
 from lib.LIB_island_merging import _polygons
 from lib.LIB_project_config import get as cfg, load_files, settings_files
 from lib.LIB_project_config import update_local
 from lib.LIB_project_state import (CLEANED, MISSING, RAW, ProjectError,
-                                   create_project, find_projects, open_project)
+                                   changed_files, create_project, find_projects,
+                                   hash_files, open_project, read_sources,
+                                   write_sources)
 from lib.LIB_province_diff import diff_files, read_province
 from lib.LIB_raster_preview import PreviewCancelled, raster_preview
 from UI_island_editor import (DEFAULT_LOAD_DIR, EDGE_COLOUR, EPSG_METRIC,
@@ -55,6 +68,7 @@ from UI_island_editor import (DEFAULT_LOAD_DIR, EDGE_COLOUR, EPSG_METRIC,
                               PAN_STEP, PAN_STEP_COARSE, PAN_STEP_FINE,
                               REMOVE_COLOUR, SELECT_COLOUR, STATUS_POINT_BUMP,
                               IslandEditor, MapToolbar, _dir_or_cwd)
+from UI_terrain_editor import TerrainEditorTester
 
 log = logging.getLogger(__name__)
 
@@ -172,6 +186,8 @@ class TerrainPrint(QMainWindow):
 
         # -- state ----------------------------------------------------------
         self.project = None
+        self.terrain = None                # built on first use, one per project
+        self._terrain_sources: dict = {}   # what the terrain page's shapes came from
         self.layers = MapLayers()
         self.raster = None                 # the GeoTIFF's preview, once read
         self._raster_checked = True        # whether it has been held to the map
@@ -242,6 +258,13 @@ class TerrainPrint(QMainWindow):
             "Open the selected province in the island editor, from its cleaned "
             "file if it has one. Saving writes to the project folder.")
         self._colour_button(self.btn_clean, GO_COLOUR)
+        self.btn_build = self._button("Build STLs", self.build, enabled=False)
+        self.btn_build.setToolTip(
+            "Open the whole project in the terrain editor: cleaned provinces "
+            "where there are any, the surrounding regions and the GeoTIFF. "
+            "Its borders and STLs are saved in the project folder. This waits "
+            "for the GeoTIFF preview to finish.")
+        self._colour_button(self.btn_build, GO_COLOUR)
         self.btn_diff = QPushButton("Show Difference")
         self.btn_diff.setCheckable(True)
         self.btn_diff.setEnabled(False)
@@ -262,7 +285,8 @@ class TerrainPrint(QMainWindow):
         column = QVBoxLayout(self.grp_provinces)
         column.setContentsMargins(8, 2, 8, 4)
         column.setSpacing(4)
-        for widget in (self.province_list, self.btn_clean, self.btn_diff):
+        for widget in (self.province_list, self.btn_clean, self.btn_diff,
+                       self.btn_build):
             column.addWidget(widget)
         self.grp_difference = QGroupBox("Difference")
         column = QVBoxLayout(self.grp_difference)
@@ -335,11 +359,38 @@ class TerrainPrint(QMainWindow):
         column.addLayout(bar)
         column.addWidget(self.editor, 1)
 
+        # -- the terrain page -----------------------------------------------
+        self.btn_terrain_back = QPushButton("Back to Project")
+        self.btn_terrain_back.clicked.connect(self.leave_terrain)
+        self.btn_terrain_back.setToolTip(
+            "Save the borders in the project folder and return to the project.")
+        self.btn_reload = QPushButton("Reload Provinces")
+        self.btn_reload.clicked.connect(self.reload_provinces)
+        self.btn_reload.setToolTip(
+            "Read the provinces again, after one has changed. The borders must "
+            "then be defined again, so connectors placed by hand are lost once "
+            "new borders replace the saved ones.")
+        self.lbl_terrain = QLabel()
+        self.lbl_terrain.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                       QSizePolicy.Policy.Preferred)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(8, 6, 8, 0)
+        bar.setSpacing(6)
+        bar.addWidget(self.btn_terrain_back)
+        bar.addWidget(self.btn_reload)
+        bar.addWidget(self.lbl_terrain, 1)
+        self.terrain_page = QWidget()
+        self.terrain_column = QVBoxLayout(self.terrain_page)
+        self.terrain_column.setContentsMargins(0, 0, 0, 0)
+        self.terrain_column.setSpacing(0)
+        self.terrain_column.addLayout(bar)
+
         self.start_page = self._build_start_page()
         self.stack = QStackedWidget()
         self.stack.addWidget(self.start_page)
         self.stack.addWidget(page)
         self.stack.addWidget(editor_page)
+        self.stack.addWidget(self.terrain_page)
         self.setCentralWidget(self.stack)
         self.editor_page = editor_page
         self.project_page = page
@@ -466,10 +517,14 @@ class TerrainPrint(QMainWindow):
                                  (self.btn_geotiff, "Ctrl+G"),
                                  (self.btn_clean, "C"),
                                  (self.btn_diff, "D"),
+                                 (self.btn_build, "B"),
                                  # On the editor's page, whose keys are its own:
                                  # these have to clear all of those.
                                  (self.btn_save_return, "Ctrl+B"),
-                                 (self.btn_discard_return, "Ctrl+Shift+B")):
+                                 (self.btn_discard_return, "Ctrl+Shift+B"),
+                                 # And on the terrain page, likewise.
+                                 (self.btn_terrain_back, "Ctrl+W"),
+                                 (self.btn_reload, "Ctrl+R")):
             widget.setShortcut(QKeySequence(sequence))
             IslandEditor._hint(widget, widget.shortcut())
 
@@ -564,6 +619,7 @@ class TerrainPrint(QMainWindow):
 
     def close_project(self) -> None:
         """Go back to the start page."""
+        self._close_terrain()
         self._forget_project()
         self.project = None
         self._fill_list()
@@ -691,10 +747,12 @@ class TerrainPrint(QMainWindow):
         if self._finish(job):
             {"map": self._on_map_read, "raster": self._on_raster_read,
              "diff": self._on_diff_read}[job.kind](result)
+        self._sync_buttons()
 
     def _on_job_failed(self, job, message: str) -> None:
         if not self._finish(job):
             return
+        self._sync_buttons()
         if job.kind == "diff":
             self.btn_diff.setChecked(False)
         QMessageBox.critical(self, f"{job.kind.capitalize()} failed", message)
@@ -1060,6 +1118,144 @@ class TerrainPrint(QMainWindow):
             self._refresh_view()
         self.canvas.setFocus()
 
+    # -- into the terrain editor and back ------------------------------------
+    def build(self) -> None:
+        """Take the project into the terrain editor."""
+        if self.terrain is None:
+            self._open_terrain()
+        elif self._changed_sources() and self.terrain.borders is None:
+            self._close_terrain()              # no borders to lose
+            self._open_terrain(saved_borders=False)
+        self.stack.setCurrentWidget(self.terrain_page)
+        self._sync_terrain_bar()
+        self._update_title()
+        self.terrain.canvas.setFocus()
+
+    def _current_sources(self) -> dict:
+        targets, surrounding = self.project.build_files()
+        return hash_files([*targets, *surrounding])
+
+    def _changed_sources(self) -> list:
+        """What has changed since the terrain page read its shapes."""
+        return changed_files(self._terrain_sources, self._current_sources())
+
+    def _open_terrain(self, saved_borders: bool = True) -> None:
+        """Build the terrain page from the project; a page, not a window."""
+        vispy.use(app="pyside6")           # before the window builds its scene
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            terrain = self.terrain = TerrainEditorTester()
+            terrain.pin_project(self.project.stl_dir, self.project.borders_dir)
+            self.terrain_column.addWidget(terrain, 1)
+            targets, surrounding = self.project.build_files()
+            terrain.add_regions(targets, "target")
+            terrain.add_regions(surrounding, "surrounding")
+            geotiff = self.project.geotiff
+            if geotiff is not None and geotiff.is_file():
+                preview = self.raster
+                terrain.open_raster(geotiff, None if preview is None else
+                                    (EPSG_METRIC, preview.values, preview.extent))
+            self._terrain_sources = hash_files([*targets, *surrounding])
+            terrain.status.setText(
+                f"{len(targets)} province(s) and {len(surrounding)} surrounding "
+                "region(s) read. Define the borders on the Borders tab.")
+            if saved_borders:
+                self._load_saved_borders()
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def _load_saved_borders(self) -> None:
+        """Pick up the borders saved in the project, if there are any."""
+        folder = self.project.borders_dir
+        if not (folder / "borders.geojson").is_file():
+            return
+        try:
+            definition = read_borders(folder, self.terrain.border_settings())
+        except Exception as exc:
+            QMessageBox.warning(self, "Saved borders not loaded", str(exc))
+            return
+        if self.terrain.adopt_borders(definition):
+            noted = read_sources(folder)
+            if noted is not None:
+                self._terrain_sources = noted
+
+    def _save_borders(self) -> bool:
+        """Keep the borders in the project; False if that failed.
+
+        Written beside the old folder and swapped in, so a failure leaves the
+        old borders whole and a province taken out leaves no file behind.
+        """
+        if self.terrain is None or self.terrain.borders is None:
+            return True
+        folder = self.project.borders_dir
+        temporary = folder.with_name(f"{folder.name}.new")
+        try:
+            shutil.rmtree(temporary, ignore_errors=True)
+            self.terrain.write_borders(temporary)
+            write_sources(temporary, self._terrain_sources)
+            shutil.rmtree(folder, ignore_errors=True)
+            temporary.replace(folder)
+        except Exception as exc:
+            QMessageBox.critical(self, "Save failed", str(exc))
+            return False
+        return True
+
+    def _close_terrain(self) -> None:
+        terrain, self.terrain = self.terrain, None
+        if terrain is None:
+            return
+        self.terrain_column.removeWidget(terrain)
+        terrain.close()
+        terrain.solid_canvas.close()
+        terrain.setParent(None)
+        terrain.deleteLater()
+
+    def _sync_terrain_bar(self) -> None:
+        """Say what the terrain page is built from, and if that has moved on."""
+        changed = self._changed_sources()
+        self.btn_reload.setEnabled(bool(changed))
+        if changed:
+            self.lbl_terrain.setText(
+                f"Changed since these borders were made: {', '.join(changed)}. "
+                "They still build from the old shapes until Reload Provinces.")
+            return
+        count = sum(self.project.status(s) == RAW for s in self.project.provinces)
+        notes = ["The STLs go in the project folder."]
+        if count:
+            notes.insert(0, f"{count} province(s) are not cleaned yet, so they "
+                            "are built from the source file.")
+        if self.project.geotiff is None or not self.project.geotiff.is_file():
+            notes.insert(0, "No GeoTIFF: choose one on the project page.")
+        self.lbl_terrain.setText(" ".join(notes))
+
+    def reload_provinces(self) -> None:
+        """Read the provinces afresh, once sure the borders may go."""
+        if self.terrain.busy:
+            self.terrain.status.setText("Wait for this run to finish first.")
+            return
+        if self.terrain.borders is not None and QMessageBox.question(
+                self, "Reload provinces",
+                "The borders must then be defined again. The saved ones stay in "
+                "the project until new ones replace them. Reload?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            return
+        self._close_terrain()
+        self._open_terrain(saved_borders=False)
+        self._sync_terrain_bar()
+        self.terrain.canvas.setFocus()
+
+    def leave_terrain(self) -> None:
+        """Return to the project page, with the borders saved."""
+        if self.terrain.busy:
+            self.terrain.status.setText("Wait for this run to finish first.")
+            return
+        if not self._save_borders():
+            return
+        self.stack.setCurrentWidget(self.project_page)
+        self._update_title()
+        self.canvas.setFocus()
+
     # -- window -------------------------------------------------------------
     def _sync_buttons(self) -> None:
         """Every enabled state, derived from the window's state."""
@@ -1069,6 +1265,10 @@ class TerrainPrint(QMainWindow):
         if status != CLEANED and self.btn_diff.isChecked():
             self.btn_diff.setChecked(False)
         self.btn_diff.setEnabled(status == CLEANED)
+        # The page takes its map from the GeoTIFF preview, so it waits for it.
+        self.btn_build.setEnabled(self.project is not None
+                                  and bool(self.project.build_files()[0])
+                                  and "raster" not in self._latest)
 
     def _update_title(self, *_) -> None:
         if self.project is None:
@@ -1078,19 +1278,29 @@ class TerrainPrint(QMainWindow):
             name = f"{self.editor.source_path.stem}{' *' if self.editor.dirty else ''}"
         else:
             name = self.project.folder.name
+            if self.stack.currentWidget() is self.terrain_page:
+                name += " — Build"
         self.setWindowTitle(f"TerrainPrint — {name}")
 
     def closeEvent(self, event) -> None:
-        """Ask about unsaved edits, then let every worker finish.
+        """Keep the work on the pages, then let every worker finish.
 
         The editor is a child here, so it hears of the close only by being
         told, and destroying a running thread is a crash, not a cancellation.
         A GeoTIFF read stops at the end of its current strip.
         """
+        if self.terrain is not None and self.terrain.busy:
+            self.terrain.status.setText("Wait for this run to finish first.")
+            event.ignore()
+            return
         if self.stack.currentWidget() is self.editor_page and not self._settle_edits():
             event.ignore()
             return
+        if not self._save_borders():
+            event.ignore()
+            return
         self.editor.close()
+        self._close_terrain()
         for job in self._jobs:
             job.cancel.set()
         for job in list(self._jobs):

@@ -9,6 +9,8 @@ folder, though a project can live anywhere.
         project.json        the inputs, by path
         cleaned/            provinces saved by the island editor
         preview/            caches, safe to delete
+        borders/            the saved borders, connectors and splits
+        stl/                the pieces to print
 
 The inputs stay where they are, because a GeoTIFF runs to gigabytes and the
 source GeoJSONs are never edited: ``project.json`` records their paths.
@@ -18,6 +20,7 @@ cleaned file is ``cleaned/<stem>.geojson``, and a province dropped from the
 inputs and added back finds its cleaned file again.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -30,6 +33,10 @@ log = logging.getLogger(__name__)
 MANIFEST_NAME = "project.json"
 CLEANED_DIR = "cleaned"
 PREVIEW_DIR = "preview"
+BORDERS_DIR = "borders"
+STL_DIR = "stl"
+#: Beside saved borders: the SHA-256 of each file they were built from.
+SOURCES_NAME = "sources.json"
 MANIFEST_VERSION = 1
 
 #: What a province's status can be.
@@ -68,6 +75,14 @@ class Project:
     def preview_dir(self) -> Path:
         return self.folder / PREVIEW_DIR
 
+    @property
+    def borders_dir(self) -> Path:
+        return self.folder / BORDERS_DIR
+
+    @property
+    def stl_dir(self) -> Path:
+        return self.folder / STL_DIR
+
     def cleaned_path(self, source) -> Path:
         """Where the cleaned version of the province at ``source`` is kept."""
         return self.cleaned_dir / f"{Path(source).stem}.geojson"
@@ -77,6 +92,17 @@ class Project:
         if not Path(source).is_file():
             return MISSING
         return CLEANED if self.cleaned_path(source).is_file() else RAW
+
+    def build_files(self) -> tuple:
+        """The files a build reads: ``(targets, surrounding)``.
+
+        A province's cleaned file if it has one, else its source.  Inputs that
+        have gone are left out.
+        """
+        targets = [self.cleaned_path(source) if self.status(source) == CLEANED
+                   else source for source in self.provinces
+                   if self.status(source) != MISSING]
+        return targets, [path for path in self.surrounding if path.is_file()]
 
     def set_provinces(self, paths) -> None:
         """Replace the provinces; a file cannot be surrounding as well."""
@@ -124,6 +150,33 @@ class ProjectSummary:
     geotiff: str | None = None          # the file's name
     changed: float = 0.0                # when it was last saved, as a timestamp
     problem: str | None = None          # why it cannot be opened
+
+
+def hash_files(paths) -> dict:
+    """Stem -> SHA-256, which a copy or a checkout leaves alone, as a time would not."""
+    return {Path(path).stem: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            for path in paths}
+
+
+def changed_files(before: dict, after: dict) -> list:
+    """The stems on which two :func:`hash_files` results differ."""
+    return sorted(stem for stem in before.keys() | after.keys()
+                  if before.get(stem) != after.get(stem))
+
+
+def write_sources(folder, hashes: dict) -> None:
+    """Note beside saved borders what they were built from."""
+    (Path(folder) / SOURCES_NAME).write_text(json.dumps(hashes, indent=2),
+                                             encoding="utf-8")
+
+
+def read_sources(folder) -> dict | None:
+    """What saved borders were built from, or None if that was not noted."""
+    try:
+        data = json.loads((Path(folder) / SOURCES_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _read_manifest(folder: Path) -> Project:

@@ -7,7 +7,7 @@ the [Usage Guide](USAGE_GUIDE.md).
 
 ```
 TerrainPrint/
-├── UI_terrainprint.py                 # Project folder around the island editor
+├── UI_terrainprint.py                 # Projects, with both editors in one window
 ├── UI_island_editor.py                # Clean up one province for printing
 ├── UI_terrain_editor.py               # DEM + provinces → borders → STLs
 ├── ScreenRuler.py                     # Measure the screen, for Real Size

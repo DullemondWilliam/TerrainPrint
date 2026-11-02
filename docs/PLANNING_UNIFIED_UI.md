@@ -3,8 +3,8 @@
 One window for the whole job, from a raw province to printable STLs, in place of
 two programs joined by a folder.
 
-**Status:** in progress. The first step is built, and differs from Phases 0 to 3
-below: `UI_terrainprint.py` wraps the island editor only, with a project folder.
+**Status:** in progress. `UI_terrainprint.py` hosts both editors, with a project
+folder. What is built differs from Phases 0 to 3 below:
 
 - The window opens on a start page listing the projects in `Projects/` and any
   opened from elsewhere, with New Project and Open Folder.
@@ -17,8 +17,18 @@ below: `UI_terrainprint.py` wraps the island editor only, with a project folder.
   hashes yet, because nothing is built from the cleaned files.
 - The unsaved-edits prompt is in the wrapper. The standalone editor has none yet.
 
-The terrain editor is not yet in the wrapper, so the VisPy check in Phase 1 is
-still open.
+- **Build STLs** opens the terrain editor as a page, built on first use and
+  closed with the project. The project supplies its regions and DEM, so its
+  import buttons are hidden.
+- **Back to Project** saves `borders/` with `sources.json`, the SHA-256 of each
+  file read. A changed province keeps the old borders in use and is named on the
+  page until **Reload Provinces**. Connectors are not reapplied yet.
+
+The VisPy check in Phase 1 passed on a real display: the preview drew after a
+scene change on a hidden page, and after switching away and back.
+
+Not built yet: per-province Built and out-of-date states (Phase 2), and a shared
+print scale (Phase 4). The terrain page reads the scale when it opens.
 
 ## 1. The gap today
 

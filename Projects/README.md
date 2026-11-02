@@ -8,6 +8,8 @@ The start page lists them with how far each has got.
     project.json    the inputs, by path
     cleaned/        provinces saved by the island editor
     preview/        caches, safe to delete
+    borders/        the saved borders, connectors and splits
+    stl/            the pieces to print
 ```
 
 Git ignores everything here except this file, because a project holds outputs

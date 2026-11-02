@@ -74,8 +74,8 @@ Start both editors from the project folder:
 .\.venv\Scripts\python.exe UI_terrain_editor.py
 ```
 
-To keep a map's cleaning in one place, start `UI_terrainprint.py` instead of the
-island editor. It opens on a list of your projects, showing how many provinces
+To keep a whole map in one place, start `UI_terrainprint.py` instead of the two
+editors. It opens on a list of your projects, showing how many provinces
 each has, how many are cleaned, its GeoTIFF and when it last changed. Double-click
 one to open it, press **New Project …** to make one in `Projects/`, or press
 **Open Folder …** to use a folder anywhere else, which then stays on the list.
@@ -87,6 +87,15 @@ your unsaved edits. Either way the project shows the land removed and
 added against the original. Cleaned files are saved in `cleaned/` inside the
 project folder, and the input files are never changed. To start from provinces
 you have already cleaned, copy them into `cleaned/` under the same file names.
+
+**Build STLs** opens the whole project in the terrain editor, with its three tabs
+as described below. It reads each province's cleaned file, or its source if it
+has none, so there is nothing to import. **Process All** writes to `stl/` without
+asking where, and **Back to Project** saves the borders, connectors and splits in
+`borders/`, ready for next time. If a province changes after that, the borders stay
+in use and the page names what changed. Press **Reload Provinces** when you want
+the new shape; you then define the borders again, so connectors placed by hand
+are lost once you return with new borders.
 
 The two editors work the same way:
 

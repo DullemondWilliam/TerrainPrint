@@ -710,6 +710,8 @@ class TerrainEditorTester(QMainWindow):
         self._settings_timer.setInterval(SETTINGS_WRITE_MS)
         self._settings_timer.timeout.connect(self._write_settings)
         self._boundary_is_region = False     #: boundary came from the combo?
+        self._output_dir: Path | None = None    #: set by ``pin_project``
+        self._saved_borders_dir: Path | None = None
         # Connector editing: undo/redo hold whole lobe lists, the press is in
         # screen pixels, the drag is the index of the lobe being moved.
         self._selected_split: int | None = None   #: the split clicked
@@ -1585,6 +1587,24 @@ class TerrainEditorTester(QMainWindow):
         self.ax.set_ylim(y0 + dy, y1 + dy)
         self.canvas.draw_idle()
 
+    @property
+    def busy(self) -> bool:
+        """Whether a worker is running, which must not be destroyed."""
+        return self._thread is not None
+
+    def pin_project(self, output_dir, borders_dir) -> None:
+        """
+        Hand the inputs and the output folders to a host window.
+
+        The host adds the regions and the DEM, so the buttons that would add
+        others are hidden, keys and all. Process All writes to ``output_dir``
+        with no dialog, and the other saves start there.
+        """
+        self._output_dir = Path(output_dir)
+        self._saved_borders_dir = Path(borders_dir)
+        self.grp_dem.hide()
+        self.grp_regions.hide()
+
     def _update_title(self) -> None:
         name = self.raster_path.name if self.raster_path else "(no file)"
         self.setWindowTitle(f"Terrain Editor — {name}")
@@ -1847,7 +1867,7 @@ class TerrainEditorTester(QMainWindow):
         if self.borders is None:
             return
         folder = QFileDialog.getExistingDirectory(
-            self, "Save borders into folder", self._save_dir())
+            self, "Save borders into folder", self._borders_dir())
         if not folder:
             return
         try:
@@ -1866,7 +1886,7 @@ class TerrainEditorTester(QMainWindow):
         if self._thread is not None:
             return
         folder = QFileDialog.getExistingDirectory(
-            self, "Load borders from folder", self._save_dir())
+            self, "Load borders from folder", self._borders_dir())
         if not folder:
             return
         try:
@@ -2026,7 +2046,7 @@ class TerrainEditorTester(QMainWindow):
                     f"Nothing processed: {bad} connector(s) are invalid "
                     "(red). Fix them on the Borders tab first.")
                 return
-        folder = QFileDialog.getExistingDirectory(
+        folder = self._output_dir or QFileDialog.getExistingDirectory(
             self, "Process all into folder", self._save_dir())
         if not folder:
             return
@@ -2810,13 +2830,21 @@ class TerrainEditorTester(QMainWindow):
     def import_geotiff(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Import DEM GeoTIFF", str(Path.cwd()), GEOTIFF_FILTER)
-        if not path:
-            return
+        if path:
+            self.open_raster(path)
+
+    def open_raster(self, path, overview=None) -> bool:
+        """
+        Make the DEM at ``path`` the one in use, and say whether it opened.
+
+        ``overview``, a ``(crs, values, extent)`` a host already holds, saves
+        reading one: a tiled file with no overviews takes about a minute.
+        """
         try:
-            self._load_raster(Path(path))
+            self._load_raster(Path(path), overview)
         except Exception as exc:
             QMessageBox.critical(self, "Could not open the GeoTIFF", str(exc))
-            return
+            return False
 
         self._invalidate()
         self._draw_map(preserve_view=False)
@@ -2824,8 +2852,9 @@ class TerrainEditorTester(QMainWindow):
             f"{self.raster_path.name}: {self.raster_shape[0]}x"
             f"{self.raster_shape[1]} @ {self.raster_res[0]:.0f} m, "
             f"{self.raster_crs}. Add a province to crop against.")
+        return True
 
-    def _load_raster(self, path: Path) -> None:
+    def _load_raster(self, path: Path, overview=None) -> None:
         """
         Read the DEM's metadata and one decimated overview — never the file.
 
@@ -2837,16 +2866,21 @@ class TerrainEditorTester(QMainWindow):
             self.raster_bounds = tuple(ds.bounds)
             self.raster_shape = (ds.width, ds.height)
             self.raster_res = ds.res
-            factor = max(ds.width / OVERVIEW_PX, ds.height / OVERVIEW_PX, 1.0)
-            shape = (max(1, int(ds.height / factor)),
-                     max(1, int(ds.width / factor)))
-            data = ds.read(1, out_shape=shape, resampling=Resampling.nearest,
-                           masked=True)
+            left, bottom, right, top = self.raster_bounds
+            extent = (left, right, bottom, top)
+            if overview is not None and CRS.from_user_input(overview[0]) == ds.crs:
+                _, values, extent = overview
+                data = np.ma.masked_invalid(values)
+            else:
+                factor = max(ds.width / OVERVIEW_PX, ds.height / OVERVIEW_PX, 1.0)
+                shape = (max(1, int(ds.height / factor)),
+                         max(1, int(ds.width / factor)))
+                data = ds.read(1, out_shape=shape, resampling=Resampling.nearest,
+                               masked=True)
         self.raster_path = path
         self._update_title()
         self.overview = data
-        left, bottom, right, top = self.raster_bounds
-        self.overview_extent = (left, right, bottom, top)
+        self.overview_extent = extent
 
     def _boundary_geom(self, crs=None):
         """The boundary dissolved to one geometry in ``crs``, buffered."""
@@ -3553,15 +3587,20 @@ class TerrainEditorTester(QMainWindow):
         return data[::step, ::step], step
 
     # -- save ---------------------------------------------------------------
-    @staticmethod
-    def _save_dir() -> str:
-        """Where every save dialog starts: ``paths.stl`` (Data/STL), made if
-        it is not there yet."""
+    def _save_dir(self=None) -> str:
+        """Where every save dialog starts: a host's folder, or else
+        ``paths.stl`` (Data/STL), made if it is not there yet."""
+        folder = self._output_dir if self is not None else None
         try:
-            DEFAULT_SAVE_DIR.mkdir(parents=True, exist_ok=True)
-            return str(DEFAULT_SAVE_DIR)
+            folder = folder or DEFAULT_SAVE_DIR
+            folder.mkdir(parents=True, exist_ok=True)
+            return str(folder)
         except OSError:
             return str(Path.cwd())
+
+    def _borders_dir(self) -> str:
+        """Where Save Borders and Load Borders start."""
+        return str(self._saved_borders_dir or self._save_dir())
 
     def _stem(self) -> str:
         return self.boundary_path.stem if self.boundary_path else "terrain"
