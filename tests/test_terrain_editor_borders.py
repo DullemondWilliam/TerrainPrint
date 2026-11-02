@@ -147,6 +147,38 @@ class TestDefineBorders:
         assert simplified["A"].equals(A)                # A held it, A keeps it
         assert simplified["A"].intersection(simplified["B"]).area             == pytest.approx(0.0, abs=1.0)
 
+    def test_an_overlap_is_measured_on_land_alone(self):
+        """
+        Two shapes that share land in one place and only touch in another
+        intersect in a polygon and a line. An overlay on that mix threw a
+        TopologyException on a real project, cleaned provinces beside raw ones.
+        """
+        seen = []
+
+        class Original:
+            def __init__(self, geom):
+                self.geom = geom
+
+            def intersection(self, other):
+                seen.append(other.geom_type)
+                return self.geom.intersection(other)
+
+        left = box(0, 0, 10, 10)
+        right = box(9, 0, 20, 5).union(box(10, 5, 20, 10))     # overlaps, then touches
+        assert left.intersection(right).geom_type == "GeometryCollection"
+        simplified = {"A": left, "B": right}
+        BP._resolve_overlaps(simplified, ["A", "B"],
+                             {"A": Original(left), "B": Original(right)})
+        assert seen and set(seen) <= {"Polygon", "MultiPolygon"}
+        assert simplified["A"].intersection(simplified["B"]).area             == pytest.approx(0.0, abs=1e-6)
+
+    def test_shapes_that_only_touch_are_left_alone(self):
+        left, right = box(0, 0, 10, 10), box(10, 0, 20, 10)
+        simplified = {"A": left, "B": right}
+        assert BP._resolve_overlaps(simplified, ["A", "B"],
+                                    {"A": left, "B": right}) == 0.0
+        assert simplified["A"].equals(left) and simplified["B"].equals(right)
+
     def test_carved_targets_are_disjoint(self, defined):
         a, b = defined.targets["A"], defined.targets["B"]
         assert a.intersection(b).area == pytest.approx(0.0, abs=1.0)

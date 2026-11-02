@@ -210,6 +210,16 @@ class TestBorders:
         shell.leave_terrain()
         assert not shell.project.borders_dir.exists()
 
+    def test_a_failed_define_stops_saying_it_is_working(self, shell, qtbot, monkeypatch):
+        def fail(*args):
+            raise ValueError("no")
+        monkeypatch.setattr(U, "define_borders", fail)
+        shell.build()
+        shell.terrain.define()
+        settle(qtbot, shell)
+        assert shell.terrain.borders is None
+        assert "Simplifying" not in shell.terrain.border_report.text()
+
     def test_a_failed_save_stays_on_the_page(self, shell, qtbot, monkeypatch):
         shell.build()
         define(shell, qtbot)

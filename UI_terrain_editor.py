@@ -3258,6 +3258,8 @@ class TerrainEditorTester(QMainWindow):
     def _on_failed(self, message: str) -> None:
         self._teardown_thread()
         self._set_busy(False)
+        if self.borders is None:            # or it goes on saying "Simplifying"
+            self.border_report.setText(self._regions_text())
         QMessageBox.critical(self, "Run failed", message)
         self.status.setText(f"Run failed: {message}")
 

@@ -734,8 +734,13 @@ def _resolve_overlaps(simplified: dict, names: list, originals: dict) -> float:
             if both.area <= 0:
                 continue
             total += both.area
-            held_a = originals[a].intersection(both).area
-            held_b = originals[b].intersection(both).area
+            # Measured on land alone: a cleaned province and a raw neighbour
+            # also meet along lines, and an overlay on that mix throws a
+            # TopologyException though both shapes are valid.  The difference
+            # below keeps the lines, whose nodes the carving goes on to use.
+            land = _repair(both)
+            held_a = originals[a].intersection(land).area
+            held_b = originals[b].intersection(land).area
             loser = b if held_a >= held_b else a
             trimmed = _repair(simplified[loser].difference(both))
             if trimmed is not None:
