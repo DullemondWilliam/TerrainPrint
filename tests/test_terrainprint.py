@@ -512,10 +512,78 @@ class TestDifferenceView:
         assert "no difference" in project.status.text()
 
 
+class TestPrintScale:
+    def test_it_waits_for_a_project(self, shell):
+        assert not shell.scale_spin.isEnabled()
+
+    def test_a_new_project_starts_on_the_configs_scale(self, project):
+        assert project.scale_spin.isEnabled()
+        assert project.scale_spin.value() == get("print.scale")
+        assert project.project.scale is None
+        assert "km/mm" in project.perkm_box.text()
+
+    def test_setting_it_is_kept_with_the_project(self, project, qtbot, tmp_path):
+        project.scale_spin.setValue(2_000_000)
+        assert project.perkm_box.text() == "2 km/mm"
+        project.close_project()
+        project.scale_spin.setValue(5_000_000)        # no project: not kept
+        project.open_folder(tmp_path / "project")
+        settle(qtbot, project)
+        assert project.scale_spin.value() == 2_000_000
+
+    def test_it_reaches_the_settings_and_the_editor(self, project):
+        project.scale_spin.setValue(3_000_000)
+        assert project.editor.scale_spin.value() == 3_000_000
+        config = load_files(*settings_files())
+        assert get("print.scale", config=config) == 3_000_000
+
+    def test_turned_in_the_editor_it_is_the_projects(self, project):
+        project.clean_up()
+        project.editor.scale_spin.setValue(4_000_000)
+        assert project.scale_spin.value() == 4_000_000
+        assert project.project.scale == 4_000_000
+
+    def test_each_project_opens_on_its_own(self, project, qtbot, tmp_path):
+        project.scale_spin.setValue(2_000_000)
+        project.open_folder(tmp_path / "second")
+        project.scale_spin.setValue(6_000_000)
+        project.open_folder(tmp_path / "project")
+        settle(qtbot, project)
+        assert project.scale_spin.value() == 2_000_000
+        assert project.editor.scale_spin.value() == 2_000_000
+
+
+class TestRealSize:
+    def test_it_waits_for_the_map(self, shell, qtbot, tmp_path):
+        assert not shell.btn_real.isEnabled()
+        shell.open_folder(tmp_path / "empty")
+        assert not shell.btn_real.isEnabled()
+
+    def test_an_unmeasured_screen_is_said_and_the_view_kept(self, project, monkeypatch):
+        monkeypatch.setattr(M, "load_saved_ppi", lambda *a: None)
+        before = project.ax.get_xlim()
+        project.zoom_to_real_size()
+        assert project.ax.get_xlim() == before
+        assert "ScreenRuler" in project.status.text()
+
+    def test_a_millimetre_on_screen_is_one_on_paper(self, project, monkeypatch):
+        ppi = 96.0
+        monkeypatch.setattr(M, "load_saved_ppi", lambda *a: ppi)
+        project.scale_spin.setValue(1_000_000)        # 1 km of ground to the mm
+        project.canvas.draw()
+        project.zoom_to_real_size()
+        project.canvas.draw()
+        origin = project.ax.transData.transform((0.0, 0.0))
+        px_per_km = project.ax.transData.transform((1000.0, 0.0))[0] - origin[0]
+        assert px_per_km == pytest.approx(ppi / 25.4, rel=1e-3)
+        assert f"Real size at 1:{M.grouped(1_000_000)}" in project.status.text()
+
+
 class TestKeys:
     def test_every_button_has_a_key_and_says_so(self, shell):
         for button in (shell.btn_new, shell.btn_open, shell.btn_close,
-                       shell.btn_provinces, shell.btn_surrounding, shell.btn_geotiff, shell.btn_clean, shell.btn_diff, shell.btn_save_return,
+                       shell.btn_provinces, shell.btn_surrounding, shell.btn_geotiff,
+                       shell.btn_real, shell.btn_clean, shell.btn_diff, shell.btn_save_return,
                        shell.btn_discard_return):
             assert not button.shortcut().isEmpty()
             assert "Shortcut:" in button.toolTip()

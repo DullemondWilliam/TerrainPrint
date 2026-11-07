@@ -12,6 +12,9 @@ Workflow
    produces is saved in its project folder (see ``LIB_project_state``).
 2. **Provinces … / Surrounding … / GeoTIFF …** — name the inputs. Each replaces
    what it held. They stay where they are and are drawn together on the map.
+   **Print scale** sets the reduction the project prints at, kept in its
+   ``project.json`` and handed to both editors; **Real Size** zooms the map to
+   that printed size on a monitor ``ScreenRuler.py`` has measured.
 3. **Clean Up** — take the selected province into the island editor. The editor
    is the real one, whole, on the second page of this window. It opens the
    cleaned file if there is one and saves back to it with no dialog, and its
@@ -49,12 +52,14 @@ from shapely.geometry import Point
 from PySide6.QtCore import QObject, QThread, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QGroupBox, QHBoxLayout,
-                               QInputDialog, QLabel, QListWidget, QListWidgetItem,
-                               QMainWindow, QMessageBox, QProgressBar, QPushButton,
-                               QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
+                               QInputDialog, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMainWindow, QMessageBox,
+                               QProgressBar, QPushButton, QSizePolicy, QSpinBox,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from lib.LIB_border_plan import read_borders
 from lib.LIB_island_merging import _polygons
+from lib.LIB_map_scale import grouped, km_per_mm, to_km
 from lib.LIB_project_config import get as cfg, load_files, settings_files
 from lib.LIB_project_config import update_local
 from lib.LIB_project_state import (CLEANED, MISSING, RAW, ProjectError,
@@ -63,9 +68,12 @@ from lib.LIB_project_state import (CLEANED, MISSING, RAW, ProjectError,
                                    write_sources)
 from lib.LIB_province_diff import diff_files, read_province
 from lib.LIB_raster_preview import PreviewCancelled, raster_preview
+from lib.LIB_screen_calibration import (MM_PER_INCH, load_config, load_saved_ppi,
+                                        monitor_at, px_per_mm)
 from UI_island_editor import (DEFAULT_LOAD_DIR, EDGE_COLOUR, EPSG_METRIC,
                               GEOJSON_FILTER, ISLAND_COLOUR, PAN_SLOP_PX,
                               PAN_STEP, PAN_STEP_COARSE, PAN_STEP_FINE,
+                              PRINT_SCALE_MAX, PRINT_SCALE_MIN, PRINT_SCALE_STEP,
                               REMOVE_COLOUR, SELECT_COLOUR, STATUS_POINT_BUMP,
                               IslandEditor, MapToolbar, _dir_or_cwd)
 from UI_terrain_editor import TerrainEditorTester
@@ -188,6 +196,7 @@ class TerrainPrint(QMainWindow):
         self.project = None
         self.terrain = None                # built on first use, one per project
         self._terrain_sources: dict = {}   # what the terrain page's shapes came from
+        self._terrain_scale = None         # the print scale it was built at
         self.layers = MapLayers()
         self.raster = None                 # the GeoTIFF's preview, once read
         self._raster_checked = True        # whether it has been held to the map
@@ -237,13 +246,42 @@ class TerrainPrint(QMainWindow):
             "is kept in the project folder.")
         self.lbl_geotiff = self._path_label(GEOTIFF_WIDEST)
 
+        self.scale_spin = QSpinBox()
+        self.scale_spin.setRange(PRINT_SCALE_MIN, PRINT_SCALE_MAX)
+        self.scale_spin.setSingleStep(PRINT_SCALE_STEP)
+        self.scale_spin.setValue(int(cfg("print.scale")))
+        self.scale_spin.setGroupSeparatorShown(True)
+        self.scale_spin.setPrefix("1 : ")
+        self.scale_spin.setEnabled(False)
+        self.scale_spin.setToolTip(
+            "The reduction this project prints at, as 1:N. It is kept with the "
+            "project, and the island editor and the terrain editor both work "
+            "at it. Borders made at another scale have to be defined again.")
+        self.scale_spin.valueChanged.connect(self._on_scale_changed)
+        self.perkm_box = QLineEdit()
+        self.perkm_box.setReadOnly(True)
+        self.perkm_box.setToolTip(
+            "Ground kilometres under one printed millimetre, at the scale on "
+            "the left. Read-only — set the scale to change it.")
+        self.perkm_box.setFixedWidth(
+            self.perkm_box.fontMetrics().horizontalAdvance("000.00 km/mm") + 16)
+        self.btn_real = self._button("Real Size", self.zoom_to_real_size,
+                                     enabled=False)
+        self.btn_real.setToolTip(
+            "Zoom so the map is its printed size: a millimetre on screen "
+            "becomes a millimetre on paper, at the scale on the left. Needs "
+            "this monitor measured first — run ScreenRuler.py to do that.")
+
         self.grp_project = self._group("Project", self.btn_close, self.lbl_folder)
         self.grp_inputs = self._group(
             "Inputs", self.btn_provinces, self.lbl_provinces, self.btn_surrounding,
             self.lbl_surrounding, self.btn_geotiff, self.lbl_geotiff)
+        self.grp_print = self._group("Print", "Scale", self.scale_spin,
+                                     self.perkm_box, self.btn_real)
         row = QHBoxLayout()
         row.addWidget(self.grp_project)
         row.addWidget(self.grp_inputs)
+        row.addWidget(self.grp_print)
         row.addStretch(1)
         root.addLayout(row)
 
@@ -331,6 +369,8 @@ class TerrainPrint(QMainWindow):
         # -- the editor page ------------------------------------------------
         self.editor = IslandEditor()
         self.editor.windowTitleChanged.connect(self._update_title)
+        # Turned in the editor, the scale is the project's too.
+        self.editor.scale_spin.valueChanged.connect(self.scale_spin.setValue)
         self.btn_save_return = QPushButton("Save && Return")
         self.btn_save_return.clicked.connect(self.save_and_return)
         self.btn_save_return.setToolTip(
@@ -515,6 +555,7 @@ class TerrainPrint(QMainWindow):
                                  (self.btn_provinces, "Ctrl+P"),
                                  (self.btn_surrounding, "Ctrl+Shift+P"),
                                  (self.btn_geotiff, "Ctrl+G"),
+                                 (self.btn_real, "Ctrl+R"),
                                  (self.btn_clean, "C"),
                                  (self.btn_diff, "D"),
                                  (self.btn_build, "B"),
@@ -603,6 +644,7 @@ class TerrainPrint(QMainWindow):
         self._read_map()
         self._read_raster()
         self._show_inputs()
+        self._show_scale()
         self._sync_buttons()
         self.stack.setCurrentWidget(self.project_page)
         self._update_title()
@@ -688,6 +730,90 @@ class TerrainPrint(QMainWindow):
         self.lbl_provinces.setText(f"{len(project.provinces)} files")
         self.lbl_surrounding.setText(f"{len(project.surrounding)} files")
         elided(self.lbl_geotiff, project.geotiff.name if project.geotiff else "none")
+
+    # -- print scale --------------------------------------------------------
+    def _scale(self) -> int:
+        """The project's print scale denominator, else the config's."""
+        if self.project is not None and self.project.scale is not None:
+            return self.project.scale
+        return int(cfg("print.scale", config=load_files(*settings_files())))
+
+    def _show_scale(self) -> None:
+        """Put the project's scale in the box, and hand it to the editors."""
+        scale = self._scale()
+        self.scale_spin.blockSignals(True)
+        self.scale_spin.setValue(scale)
+        self.scale_spin.blockSignals(False)
+        self._apply_scale(scale)
+
+    def _apply_scale(self, scale: int) -> None:
+        """Make ``scale`` the one both editors work at.
+
+        The terrain editor reads it from the settings files when it is built,
+        so it goes there as well, and a terrain page built at another scale is
+        let go. Its borders were saved on the way out, and come back on the
+        next build with the scale they were made at.
+        """
+        self.perkm_box.setText(f"{km_per_mm(scale):g} km/mm")
+        if self.editor.scale_spin.value() != scale:
+            self.editor.scale_spin.setValue(scale)
+        if cfg("print.scale", config=load_files(*settings_files())) != scale:
+            update_local("print.scale", scale)
+        if self.terrain is not None and self._terrain_scale != scale:
+            self._close_terrain()
+
+    def _on_scale_changed(self, scale: int) -> None:
+        if self.project is None:
+            return
+        if self.project.scale != scale:
+            try:
+                self.project.set_scale(scale)
+            except ProjectError as exc:
+                QMessageBox.critical(self, "Project failed", str(exc))
+                return
+        self._apply_scale(scale)
+        self.status.setText(f"The project prints at 1:{grouped(scale)}, "
+                            f"{km_per_mm(scale):g} km of ground to the mm.")
+
+    def _screen_calibration(self):
+        """``(pixels per screen mm, monitor)`` here, or ``(None, monitor)``."""
+        centre = self.frameGeometry().center()
+        screen = self.screen() or QApplication.primaryScreen()
+        size = ((screen.geometry().width(), screen.geometry().height())
+                if screen is not None else None)
+        monitor = monitor_at(centre.x(), centre.y(), size)
+        ppi = load_saved_ppi(monitor, load_config())
+        return (px_per_mm(ppi) if ppi else None), monitor
+
+    def zoom_to_real_size(self) -> None:
+        """Zoom the map so a millimetre on screen is a millimetre on paper.
+
+        The view is scaled about its middle, as the island editor does it, so
+        the limits stay the ones matplotlib has already fitted to the aspect.
+        """
+        screen_px_per_mm, monitor = self._screen_calibration()
+        if screen_px_per_mm is None:
+            self.status.setText(
+                f"No screen measurement for {monitor.label}. Run "
+                "ScreenRuler.py to measure it, then Real Size can work.")
+            return
+        scale = self.scale_spin.value()
+        wanted = screen_px_per_mm / (to_km(1.0, scale) * 1000.0)   # px per metre
+        origin = self.ax.transData.transform((0.0, 0.0))
+        current = abs(self.ax.transData.transform((1.0, 0.0))[0] - origin[0])
+        if current <= 0 or wanted <= 0:
+            return
+        factor = current / wanted
+        for get, put in ((self.ax.get_xlim, self.ax.set_xlim),
+                         (self.ax.get_ylim, self.ax.set_ylim)):
+            low, high = get()
+            middle, half = (low + high) / 2, (high - low) * factor / 2
+            put(middle - half, middle + half)
+        self.canvas.draw_idle()
+        self.status.setText(
+            f"Real size at 1:{grouped(scale)}: 1 mm on screen is 1 mm on paper "
+            f"({km_per_mm(scale):g} km of ground), measured at "
+            f"{screen_px_per_mm * MM_PER_INCH:.1f} px/in on {monitor.label}.")
 
     def _fill_list(self) -> None:
         """Rewrite the province list, keeping the selection where it can."""
@@ -1145,6 +1271,7 @@ class TerrainPrint(QMainWindow):
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             terrain = self.terrain = TerrainEditorTester()
+            self._terrain_scale = self.scale_spin.value()
             terrain.pin_project(self.project.stl_dir, self.project.borders_dir)
             self.terrain_column.addWidget(terrain, 1)
             targets, surrounding = self.project.build_files()
@@ -1226,6 +1353,15 @@ class TerrainPrint(QMainWindow):
                             "are built from the source file.")
         if self.project.geotiff is None or not self.project.geotiff.is_file():
             notes.insert(0, "No GeoTIFF: choose one on the project page.")
+        # Saved borders carry the scale they were made at, which wins over the
+        # project's until they are defined again.
+        borders = self.terrain.borders if self.terrain is not None else None
+        made_at = getattr(getattr(borders, "settings", None), "scale", None)
+        if made_at is not None and made_at != self.scale_spin.value():
+            notes.insert(0, f"These borders were made at 1:{grouped(int(made_at))} "
+                            "and the project prints at "
+                            f"1:{grouped(self.scale_spin.value())}: define them "
+                            "again on the Borders tab.")
         self.lbl_terrain.setText(" ".join(notes))
 
     def reload_provinces(self) -> None:
@@ -1262,6 +1398,9 @@ class TerrainPrint(QMainWindow):
         source = self._source()
         status = self.project.status(source) if source else None
         self.btn_clean.setEnabled(status in (RAW, CLEANED))
+        self.scale_spin.setEnabled(self.project is not None)
+        self.btn_real.setEnabled(self.project is not None
+                                 and self._map_bounds() is not None)
         if status != CLEANED and self.btn_diff.isChecked():
             self.btn_diff.setChecked(False)
         self.btn_diff.setEnabled(status == CLEANED)

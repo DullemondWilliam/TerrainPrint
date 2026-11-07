@@ -252,6 +252,25 @@ class TestBorders:
         assert len(shell.terrain.borders.lobes) == lobes
         assert not shell.btn_reload.isEnabled()
 
+    def test_a_new_scale_rebuilds_the_page_at_it(self, shell, qtbot):
+        shell.build()
+        old = shell.terrain
+        shell.leave_terrain()
+        shell.scale_spin.setValue(4_000_000)
+        assert shell.terrain is None
+        shell.build()
+        assert shell.terrain is not old
+        assert shell.terrain.border_settings().scale == 4_000_000
+
+    def test_borders_from_another_scale_are_named(self, shell, qtbot):
+        shell.build()
+        define(shell, qtbot)
+        shell.leave_terrain()
+        shell.scale_spin.setValue(4_000_000)
+        shell.build()
+        assert shell.terrain.borders is not None
+        assert f"made at 1:{M.grouped(8_000_000)}" in shell.lbl_terrain.text()
+
     def test_a_change_keeps_the_borders_and_is_named(self, shell, qtbot, files):
         shell.build()
         define(shell, qtbot)

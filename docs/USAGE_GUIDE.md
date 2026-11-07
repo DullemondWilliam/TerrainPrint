@@ -88,6 +88,14 @@ added against the original. Cleaned files are saved in `cleaned/` inside the
 project folder, and the input files are never changed. To start from provinces
 you have already cleaned, copy them into `cleaned/` under the same file names.
 
+**Print scale** in the Print box sets the scale the project prints at. It is saved
+with the project, each project keeps its own, and both editors use it. Changing it
+in the island editor changes the project's as well. **Real Size** (Ctrl+R) zooms
+the map so that 1 mm on screen is 1 mm on the print. Measure your screen first
+(see [Measure your screen](#4-measure-your-screen-optional)). Saved borders keep
+the scale they were made at. After a scale change the terrain page says so, and
+you define the borders again to use the new scale.
+
 **Build STLs** opens the whole project in the terrain editor, with its three tabs
 as described below. It reads each province's cleaned file, or its source if it
 has none, so there is nothing to import. **Process All** writes to `stl/` without

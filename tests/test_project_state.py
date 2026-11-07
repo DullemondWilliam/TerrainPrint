@@ -165,6 +165,21 @@ class TestProject:
         project.set_provinces([source])
         assert project.status(source) == CLEANED
 
+    def test_the_print_scale_survives_reopening(self, tmp_path):
+        project = open_project(tmp_path)
+        assert project.scale is None
+        project.set_scale(2_000_000)
+        assert open_project(tmp_path).scale == 2_000_000
+        project.set_scale(None)
+        assert open_project(tmp_path).scale is None
+
+    @pytest.mark.parametrize("scale", [0, -5, 2.5])
+    def test_a_print_scale_that_is_not_1_to_n_is_refused(self, tmp_path, scale):
+        project = open_project(tmp_path)
+        with pytest.raises(ProjectError):
+            project.set_scale(scale)
+        assert open_project(tmp_path).scale is None
+
     def test_a_save_that_cannot_land_says_so(self, tmp_path):
         project = Project(folder=tmp_path / "gone")
         with pytest.raises(ProjectError):

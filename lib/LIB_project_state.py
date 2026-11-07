@@ -6,7 +6,7 @@ inputs it was made from.  New projects go in the repository's ``Projects``
 folder, though a project can live anywhere.
 
     <project>/
-        project.json        the inputs, by path
+        project.json        the inputs, by path, and the print scale
         cleaned/            provinces saved by the island editor
         preview/            caches, safe to delete
         borders/            the saved borders, connectors and splits
@@ -66,6 +66,8 @@ class Project:
     provinces: list = field(default_factory=list)
     surrounding: list = field(default_factory=list)
     geotiff: Path | None = None
+    #: The map scale denominator (1 : scale), or None for the config's.
+    scale: int | None = None
 
     @property
     def cleaned_dir(self) -> Path:
@@ -122,6 +124,13 @@ class Project:
         self.geotiff = Path(path) if path else None
         self.save()
 
+    def set_scale(self, scale) -> None:
+        """Print the project at 1 : ``scale``; None goes back to the config's."""
+        if scale is not None and (int(scale) != scale or scale <= 0):
+            raise ProjectError(f"A print scale is a whole 1:N, not 1:{scale}.")
+        self.scale = None if scale is None else int(scale)
+        self.save()
+
     def save(self) -> None:
         """Write ``project.json``, whole or not at all."""
         data = {
@@ -130,6 +139,8 @@ class Project:
             "surrounding": [str(p) for p in self.surrounding],
             "geotiff": str(self.geotiff) if self.geotiff else None,
         }
+        if self.scale is not None:
+            data["scale"] = self.scale
         path = self.folder / MANIFEST_NAME
         temporary = path.with_suffix(".json.tmp")
         try:
@@ -188,6 +199,8 @@ def _read_manifest(folder: Path) -> Project:
         project.provinces = [Path(p) for p in data["provinces"]]
         project.surrounding = [Path(p) for p in data["surrounding"]]
         project.geotiff = Path(data["geotiff"]) if data["geotiff"] else None
+        scale = data.get("scale")     # absent from projects made before it
+        project.scale = None if scale is None else int(scale)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ProjectError(f"Cannot read {manifest}: {exc}") from exc
     return project
