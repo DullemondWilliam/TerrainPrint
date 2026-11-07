@@ -132,7 +132,8 @@ paper.
 glass, so a province held against the monitor is the province that comes off the
 printer. It needs the screen measured first, which ``ScreenRuler.py`` does and
 ``lib.LIB_screen_calibration`` stores — per monitor, since a calibration is a
-statement about one panel.
+statement about one panel. On a monitor never measured, Real Size opens
+``ScreenRuler.py``, and zooms once it closes with a measurement taken.
 
 The document is a single geometry; each operation is a ``geometry -> geometry``
 transform recorded as a snapshot command, and the selection is remapped onto the
@@ -165,7 +166,7 @@ from matplotlib.patches import Rectangle
 from shapely.geometry import MultiPolygon, Point, box
 from shapely.ops import unary_union
 
-from PySide6.QtCore import QEvent, QObject, QThread, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QProcess, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (QApplication, QDoubleSpinBox, QFileDialog,
                                QFrame, QGridLayout, QGroupBox, QHBoxLayout,
@@ -211,6 +212,8 @@ EPSG_METRIC = cfg("crs.working")
 _ROOT = Path(__file__).resolve().parent
 DEFAULT_LOAD_DIR = _ROOT / cfg("paths.provinces_in")
 DEFAULT_SAVE_DIR = _ROOT / cfg("paths.provinces_out")
+#: The tool that measures a monitor, which Real Size opens when it must.
+SCREEN_RULER = _ROOT / "ScreenRuler.py"
 
 ISLAND_COLOUR = "#AED6F1"     # ordinary islands
 SELECT_COLOUR = "#F5B041"     # clicked / selected islands
@@ -484,6 +487,55 @@ _NAV_KEYS = {"Home": "Home", "Back": "Alt+Left", "Forward": "Alt+Right",
              "Pan": "P", "Zoom": "Z"}
 
 
+class ScreenRulerLauncher(QObject):
+    """
+    ``ScreenRuler.py`` in a process of its own, one at a time.
+
+    It is a Tk program, and Tk cannot share Qt's event loop, so it runs beside
+    the window rather than in it. Whoever opened it is called back when it
+    closes, to look for the measurement it may have saved.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._process = None
+        self._on_closed = None
+        self._on_failed = None
+
+    @property
+    def running(self) -> bool:
+        return self._process is not None
+
+    def open(self, on_closed, on_failed) -> bool:
+        """Start the ruler; False if it is already open."""
+        if self._process is not None:
+            return False
+        self._on_closed, self._on_failed = on_closed, on_failed
+        process = self._process = QProcess(self)
+        process.setWorkingDirectory(str(_ROOT))
+        process.finished.connect(lambda *_: self._finish(self._on_closed))
+        process.errorOccurred.connect(self._on_error)
+        self._launch(process)
+        return True
+
+    def _launch(self, process) -> None:
+        process.start(sys.executable, [str(SCREEN_RULER)])
+
+    def _on_error(self, error) -> None:
+        # Only a failure to start ends it here; ``finished`` reports the rest.
+        if error == QProcess.ProcessError.FailedToStart:
+            message = self._process.errorString() if self._process else ""
+            self._finish(lambda: self._on_failed(message))
+
+    def _finish(self, callback) -> None:
+        if self._process is None:
+            return
+        self._process.deleteLater()
+        self._process = None
+        if callback is not None:
+            callback()
+
+
 class MapToolbar(NavigationToolbar):
     """
     Matplotlib's navigation toolbar, minus the tools that fight this window.
@@ -716,7 +768,9 @@ class IslandEditor(QMainWindow):
         self.btn_real.setToolTip(
             "Zoom so the map is its printed size: a millimetre on screen "
             "becomes a millimetre on paper, at the scale on the left. Needs "
-            "this monitor measured first — run ScreenRuler.py to do that.")
+            "this monitor measured first — on one never measured it opens "
+            "ScreenRuler.py, and zooms once that has measured it.")
+        self.ruler = ScreenRulerLauncher(self)
 
         # -- single live canvas ---------------------------------------------
         # Built before the toolbars because the view tools belong to the canvas
@@ -1646,9 +1700,7 @@ class IslandEditor(QMainWindow):
         """
         screen_px_per_mm, monitor = self._screen_calibration()
         if screen_px_per_mm is None:
-            self._update_status(
-                f"No screen measurement for {monitor.label} — run "
-                "ScreenRuler.py to measure it, then Real Size can work — ")
+            self.measure_screen(monitor)
             return
 
         # A screen millimetre must hold a printed millimetre's worth of ground.
@@ -1668,6 +1720,28 @@ class IslandEditor(QMainWindow):
             f"screen is 1 mm on paper ({self._km_per_mm():g} km of ground), "
             f"measured at {screen_px_per_mm * MM_PER_INCH:.1f} px/in on "
             f"{monitor.label} — ")
+
+    def measure_screen(self, monitor) -> None:
+        """Open ScreenRuler.py for ``monitor``; Real Size follows if it measures."""
+        if not self.ruler.open(self._on_ruler_closed, self._on_ruler_failed):
+            self._update_status("ScreenRuler is already open. Measure the "
+                                "screen there and close it — ")
+            return
+        self._update_status(
+            f"No screen measurement for {monitor.label}, so ScreenRuler is "
+            "open. Measure the screen and close it, and Real Size follows — ")
+
+    def _on_ruler_closed(self) -> None:
+        screen_px_per_mm, monitor = self._screen_calibration()
+        if screen_px_per_mm is None:
+            self._update_status(
+                f"Still no screen measurement for {monitor.label}. Measure it "
+                "with ScreenRuler on this monitor — ")
+            return
+        self.zoom_to_real_size()
+
+    def _on_ruler_failed(self, message: str) -> None:
+        self._update_status(f"ScreenRuler would not start: {message} — ")
 
     def _on_draw(self, _event) -> None:
         """

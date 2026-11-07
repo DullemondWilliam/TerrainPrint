@@ -14,7 +14,8 @@ Workflow
    what it held. They stay where they are and are drawn together on the map.
    **Print scale** sets the reduction the project prints at, kept in its
    ``project.json`` and handed to both editors; **Real Size** zooms the map to
-   that printed size on a monitor ``ScreenRuler.py`` has measured.
+   that printed size, opening ``ScreenRuler.py`` first on a monitor never
+   measured.
 3. **Clean Up** — take the selected province into the island editor. The editor
    is the real one, whole, on the second page of this window. It opens the
    cleaned file if there is one and saves back to it with no dialog, and its
@@ -270,7 +271,8 @@ class TerrainPrint(QMainWindow):
         self.btn_real.setToolTip(
             "Zoom so the map is its printed size: a millimetre on screen "
             "becomes a millimetre on paper, at the scale on the left. Needs "
-            "this monitor measured first — run ScreenRuler.py to do that.")
+            "this monitor measured first — on one never measured it opens "
+            "ScreenRuler.py, and zooms once that has measured it.")
 
         self.grp_project = self._group("Project", self.btn_close, self.lbl_folder)
         self.grp_inputs = self._group(
@@ -793,9 +795,7 @@ class TerrainPrint(QMainWindow):
         """
         screen_px_per_mm, monitor = self._screen_calibration()
         if screen_px_per_mm is None:
-            self.status.setText(
-                f"No screen measurement for {monitor.label}. Run "
-                "ScreenRuler.py to measure it, then Real Size can work.")
+            self.measure_screen(monitor)
             return
         scale = self.scale_spin.value()
         wanted = screen_px_per_mm / (to_km(1.0, scale) * 1000.0)   # px per metre
@@ -814,6 +814,31 @@ class TerrainPrint(QMainWindow):
             f"Real size at 1:{grouped(scale)}: 1 mm on screen is 1 mm on paper "
             f"({km_per_mm(scale):g} km of ground), measured at "
             f"{screen_px_per_mm * MM_PER_INCH:.1f} px/in on {monitor.label}.")
+
+    def measure_screen(self, monitor) -> None:
+        """Open ScreenRuler.py for ``monitor``; Real Size follows if it measures.
+
+        The editor's launcher, so the two pages never open two rulers.
+        """
+        if not self.editor.ruler.open(self._on_ruler_closed, self._on_ruler_failed):
+            self.status.setText("ScreenRuler is already open. Measure the "
+                                "screen there and close it.")
+            return
+        self.status.setText(
+            f"No screen measurement for {monitor.label}, so ScreenRuler is "
+            "open. Measure the screen and close it, and Real Size follows.")
+
+    def _on_ruler_closed(self) -> None:
+        screen_px_per_mm, monitor = self._screen_calibration()
+        if screen_px_per_mm is None:
+            self.status.setText(f"Still no screen measurement for {monitor.label}. "
+                                "Measure it with ScreenRuler on this monitor.")
+            return
+        if self.stack.currentWidget() is self.project_page:
+            self.zoom_to_real_size()
+
+    def _on_ruler_failed(self, message: str) -> None:
+        self.status.setText(f"ScreenRuler would not start: {message}")
 
     def _fill_list(self) -> None:
         """Rewrite the province list, keeping the selection where it can."""

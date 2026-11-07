@@ -559,12 +559,39 @@ class TestRealSize:
         shell.open_folder(tmp_path / "empty")
         assert not shell.btn_real.isEnabled()
 
-    def test_an_unmeasured_screen_is_said_and_the_view_kept(self, project, monkeypatch):
+    def test_an_unmeasured_screen_opens_the_ruler(self, project, monkeypatch,
+                                                  ruler_launches):
         monkeypatch.setattr(M, "load_saved_ppi", lambda *a: None)
         before = project.ax.get_xlim()
         project.zoom_to_real_size()
         assert project.ax.get_xlim() == before
-        assert "ScreenRuler" in project.status.text()
+        assert ruler_launches == [project.editor.ruler]
+        assert "ScreenRuler is open" in project.status.text()
+
+    def test_measured_in_the_ruler_it_zooms_when_that_closes(
+            self, project, monkeypatch, ruler_launches):
+        ppi = []
+        monkeypatch.setattr(M, "load_saved_ppi", lambda *a: ppi[0] if ppi else None)
+        project.scale_spin.setValue(1_000_000)
+        project.canvas.draw()
+        project.zoom_to_real_size()
+        ppi.append(96.0)
+        ruler = project.editor.ruler
+        ruler._finish(ruler._on_closed)
+        project.canvas.draw()
+        origin = project.ax.transData.transform((0.0, 0.0))
+        px_per_km = project.ax.transData.transform((1000.0, 0.0))[0] - origin[0]
+        assert px_per_km == pytest.approx(96.0 / 25.4, rel=1e-3)
+
+    def test_one_ruler_serves_both_pages(self, project, monkeypatch, ruler_launches):
+        monkeypatch.setattr(M, "load_saved_ppi", lambda *a: None)
+        monkeypatch.setattr(project.editor, "_screen_calibration",
+                            lambda: (None, project._screen_calibration()[1]))
+        project.zoom_to_real_size()
+        project.clean_up()
+        project.editor.zoom_to_real_size()
+        assert len(ruler_launches) == 1
+        assert "already open" in project.editor.status.text()
 
     def test_a_millimetre_on_screen_is_one_on_paper(self, project, monkeypatch):
         ppi = 96.0

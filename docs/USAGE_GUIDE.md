@@ -91,8 +91,9 @@ you have already cleaned, copy them into `cleaned/` under the same file names.
 **Print scale** in the Print box sets the scale the project prints at. It is saved
 with the project, each project keeps its own, and both editors use it. Changing it
 in the island editor changes the project's as well. **Real Size** (Ctrl+R) zooms
-the map so that 1 mm on screen is 1 mm on the print. Measure your screen first
-(see [Measure your screen](#4-measure-your-screen-optional)). Saved borders keep
+the map so that 1 mm on screen is 1 mm on the print. If the screen has not been
+measured, it opens the screen ruler first (see
+[Measure your screen](#4-measure-your-screen-optional)). Saved borders keep
 the scale they were made at. After a scale change the terrain page says so, and
 you define the borders again to use the new scale.
 
@@ -135,6 +136,10 @@ operating system's guess, **c** recalibrates from the ruler view, and **q** or
 
 Calibrations are kept per monitor. Changing a monitor's resolution needs a new
 one.
+
+You don't have to start it yourself. Pressing **Real Size** on a monitor that
+has not been measured opens the ruler. Measure the screen with the ruler on the
+same monitor as the editor, close it, and the map zooms to real size.
 
 ---
 

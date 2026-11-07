@@ -296,11 +296,11 @@ class TestTheTwoScaleBars:
         _settle(editor)
         assert _centre(editor) == pytest.approx(before)
 
-    def test_real_size_says_so_when_the_monitor_was_never_measured(
-            self, editor, monkeypatch):
+    def test_real_size_opens_the_ruler_when_the_monitor_was_never_measured(
+            self, editor, monkeypatch, ruler_launches):
         """
-        Without a measurement there is no honest answer, so it declines and
-        names the tool that takes one rather than guessing at 96 dpi.
+        Without a measurement there is no honest answer, so it opens the tool
+        that takes one rather than guessing at 96 dpi, and leaves the view.
         """
         monkeypatch.setattr(editor, "_screen_calibration",
                             lambda: (None, FAKE_MONITOR))
@@ -308,7 +308,53 @@ class TestTheTwoScaleBars:
         before = editor.ax.get_xlim()
         editor.zoom_to_real_size()
         assert editor.ax.get_xlim() == before          # view untouched
-        assert "ScreenRuler" in editor.status.text()
+        assert ruler_launches == [editor.ruler]
+        assert "ScreenRuler is open" in editor.status.text()
+
+    def test_a_second_press_does_not_open_a_second_ruler(
+            self, editor, monkeypatch, ruler_launches):
+        monkeypatch.setattr(editor, "_screen_calibration",
+                            lambda: (None, FAKE_MONITOR))
+        editor.zoom_to_real_size()
+        editor.zoom_to_real_size()
+        assert len(ruler_launches) == 1
+        assert "already open" in editor.status.text()
+
+    def test_measured_in_the_ruler_it_zooms_when_that_closes(
+            self, editor, monkeypatch, ruler_launches):
+        measured = []
+        monkeypatch.setattr(editor, "_screen_calibration",
+                            lambda: (measured[0] if measured else None,
+                                     FAKE_MONITOR))
+        editor.zoom_to_real_size()
+        measured.append(FAKE_PX_PER_MM)
+        editor.ruler._finish(editor.ruler._on_closed)
+        _settle(editor)
+        assert not editor.ruler.running
+        assert FAKE_PX_PER_MM / editor._px_per_metre() == pytest.approx(
+            editor.scale_spin.value() / 1000.0)
+
+    def test_closed_unmeasured_the_view_stays_and_it_can_open_again(
+            self, editor, monkeypatch, ruler_launches):
+        monkeypatch.setattr(editor, "_screen_calibration",
+                            lambda: (None, FAKE_MONITOR))
+        _settle(editor)
+        before = editor.ax.get_xlim()
+        editor.zoom_to_real_size()
+        editor.ruler._finish(editor.ruler._on_closed)
+        assert editor.ax.get_xlim() == before
+        assert "Still no screen measurement" in editor.status.text()
+        editor.zoom_to_real_size()
+        assert len(ruler_launches) == 2
+
+    def test_a_ruler_that_will_not_start_says_so(self, editor, monkeypatch,
+                                                 ruler_launches):
+        monkeypatch.setattr(editor, "_screen_calibration",
+                            lambda: (None, FAKE_MONITOR))
+        editor.zoom_to_real_size()
+        editor.ruler._finish(lambda: editor.ruler._on_failed("no python"))
+        assert "would not start: no python" in editor.status.text()
+        assert not editor.ruler.running
 
     def test_real_size_needs_a_province(self, editor, qtbot):
         blank = M.IslandEditor()
@@ -323,3 +369,21 @@ class TestTheTwoScaleBars:
         editor._shift_view(5_000, 5_000)
         editor.canvas.draw()
         assert editor._scale_artists[KM_BAR][0].get_xdata()[0] == pytest.approx(left)
+
+
+#: Taken before any fixture stands in for it, to check the real process.
+REAL_LAUNCH = M.ScreenRulerLauncher._launch
+
+
+def test_the_ruler_runs_in_a_process_and_reports_its_close(qtbot, tmp_path,
+                                                          monkeypatch):
+    """The process wiring, with a script that exits at once for the ruler."""
+    stand_in = tmp_path / "ruler.py"
+    stand_in.write_text("raise SystemExit(0)\n", encoding="utf-8")
+    monkeypatch.setattr(M, "SCREEN_RULER", stand_in)
+    monkeypatch.setattr(M.ScreenRulerLauncher, "_launch", REAL_LAUNCH)
+    launcher = M.ScreenRulerLauncher()
+    closed = []
+    assert launcher.open(lambda: closed.append(True), pytest.fail)
+    qtbot.waitUntil(lambda: bool(closed), timeout=20_000)
+    assert not launcher.running
