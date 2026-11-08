@@ -62,7 +62,11 @@ Workflow (stage 3)
                             (or at Res), and ``border_<province>_01.stl``
                             onward, draped over the DEM (``LIB_print_all``).  Asks before
                             writing over files; a province that fails is
-                            reported and the rest go on.
+                            reported and the rest go on.  Each print group
+                            is written as ``group_<name>.3mf`` instead of
+                            its members' STLs; **Bambu Settings …**, under
+                            Print groups, picks the Bambu Studio project
+                            its printer and filaments are borrowed from.
 
 The whole run is here: national DEM in, printable province solid out, without
 leaving the window or touching QGIS.
@@ -76,7 +80,9 @@ Shift+Del removes a region; D defines the borders, E edits connectors, R
 resets and Del deletes the selected one; C reproject-and-crops, S builds the
 STL and B the border bar; Ctrl+S, Ctrl+Shift+S, Ctrl+B and Ctrl+Shift+B save
 the STL, the GeoTIFF, the borders and the border pieces, Ctrl+L loads
-saved borders back, and Ctrl+E processes everything.  Home, Alt+Left /
+saved borders back, and Ctrl+E processes everything; G groups provinces
+for printing, U ungroups them, and Ctrl+Shift+E picks the Bambu Studio
+project a group borrows its settings from.  Home, Alt+Left /
 Alt+Right, P and Z work the map's view, and the arrow keys pan it (Shift for
 a long stride, Ctrl for a nudge).  Left-drag pans the map too, and the wheel
 zooms it.
@@ -261,6 +267,18 @@ counted, and still built -- the map draws the bar slate, and a piece too big
 red, and so does the 3D view.  Splits may sit close together (one on each arm of
 a junction), but not so close the piece between is too small to build.
 
+*Small provinces print together.*  **Group …** (G) under Print groups makes
+provinces one multi-colour model (``LIB_border_plan.PrintGroup``): every
+piece of the bar that runs only along its members -- and regions not
+printed -- is fused in with them, drawn teal over the pale teal members, with
+no connectors and no pockets for them; Process All writes the group as
+``group_<name>.3mf``, each member on its own filament and the fused bar on
+the next (``LIB_print_group``). Where the group meets a province outside it
+the bar stays loose, with dovetails, so split it there: a loose piece that
+still holds a seam between two members is edged orange until a split parts
+the two. **Ungroup** (U) dissolves the group selected. Both are Undo steps,
+saved with the borders (``print_groups.json``).
+
 *Pockets need the print CRS.*  Lobes are generated in EPSG:3347 and the solid's
 ``origin_m`` is in whatever CRS the raster stage produced, so pocketing a solid
 built in any other CRS is refused rather than carved in the wrong place.
@@ -294,12 +312,13 @@ from vispy import scene
 
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
-                               QDoubleSpinBox, QFileDialog, QFrame, QGroupBox,
-                               QHBoxLayout, QLabel, QListWidget, QMainWindow,
-                               QMessageBox, QProgressBar, QPushButton,
-                               QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
+                               QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+                               QFrame, QGroupBox, QHBoxLayout, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem,
+                               QMainWindow, QMessageBox, QProgressBar,
+                               QPushButton, QSizePolicy, QSpinBox, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 # The Borders stage, the connector rules, the bar and the raster planning are
 # libraries; this file is the window over them.
@@ -307,8 +326,8 @@ from lib.LIB_border_bar import (BarResult, bar_vertex_colours, build_bar,
                                 build_draped_bar, split_at)
 from lib.LIB_border_connectors import _polys, lobe_at
 from lib.LIB_border_plan import (EPSG_WORKING, SHAPE_FIELDS,
-                                 BorderDefinition, BorderSettings,
-                                 _vertex_count, define_borders,
+                                 BorderDefinition, BorderSettings, PrintGroup,
+                                 _vertex_count, check_groups, define_borders,
                                  load_border_settings, load_region,
                                  read_borders, write_borders)
 from lib.LIB_connector_rules import (FAULT_COUNTS, STANDING_FAULTS,
@@ -319,6 +338,7 @@ from lib.LIB_raster_plan import (finest_res, needs_resample, needs_warp,
                                  output_grid, plan_run, reduction)
 from lib.LIB_raster_reproject import ReprojectParams
 from lib.LIB_terrain_stl import TerrainParams, load_terrain_params
+from lib.LIB_threemf import read_project_settings
 from lib.LIB_project_config import get as _cfg
 from lib.LIB_project_config import load_files, settings_files, update_local
 from lib.LIB_project_config import shipped as _shipped
@@ -377,6 +397,12 @@ REFUSED_COLOUR = "#C0392B"    # red — where it cannot
 INVALID_COLOUR = REFUSED_COLOUR   # a connector that breaks a rule, until fixed
 PICKED_COLOUR = "#7D3C98"     # purple — the selected connector and its handle
 SPLIT_COLOUR = "#17202A"      # near-black — a planned split across the bar
+#: A print group on the map: its members, and the bar pieces fused into it.
+GROUP_LAND_COLOUR = "#A3E4D7"  # pale teal — a province in a print group
+GROUP_COLOUR = "#117A65"       # dark teal — a piece of bar fused into one
+STRADDLE_COLOUR = "#D35400"    # burnt orange — a members' seam left loose
+GROUP_BAR_COLOUR = (0.07, 0.48, 0.40, 1.0)   # fused pieces, in the 3D panel
+BAMBU_FILTER = "Bambu Studio project (*.3mf);;All files (*)"
 #: How near, in screen pixels, a click must be to a connector to pick it.
 PICK_PX = 8
 #: "Leave the selection as it is", where None would mean "select nothing".
@@ -658,6 +684,54 @@ class CallWorker(QObject):
             self.failed.emit(str(exc))
             return
         self.done.emit(result)
+
+
+class GroupDialog(QDialog):
+    """Name a print group and tick the provinces in it."""
+
+    def __init__(self, parent, provinces, name: str):
+        super().__init__(parent)
+        self.setWindowTitle("Group for Printing")
+        self.name_edit = QLineEdit(name)
+        self.name_edit.setToolTip(
+            "What the group is called: Process All writes it as "
+            "group_<name>.3mf.")
+        self.province_list = QListWidget()
+        self.province_list.setToolTip(
+            "Tick the provinces printed together. Each is a part on its own "
+            "filament, in this order; the bar fused in with them is on the "
+            "next.")
+        for province in provinces:
+            item = QListWidgetItem(province)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.province_list.addItem(item)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Name"))
+        layout.addWidget(self.name_edit)
+        layout.addWidget(QLabel("Provinces, two or more"))
+        layout.addWidget(self.province_list)
+        layout.addWidget(buttons)
+
+    def name(self) -> str:
+        return self.name_edit.text().strip()
+
+    def members(self) -> list:
+        items = (self.province_list.item(i)
+                 for i in range(self.province_list.count()))
+        return [item.text() for item in items
+                if item.checkState() == Qt.CheckState.Checked]
+
+    def tick(self, *names) -> None:
+        """Tick ``names`` -- what a click on each would do."""
+        for i in range(self.province_list.count()):
+            item = self.province_list.item(i)
+            if item.text() in names:
+                item.setCheckState(Qt.CheckState.Checked)
 
 
 class TerrainEditorTester(QMainWindow):
@@ -987,6 +1061,43 @@ class TerrainEditorTester(QMainWindow):
         for widget in (self.sel_angle_spin, self.sel_depth_spin):
             widget.setEnabled(False)          # until one is selected
 
+        self.btn_group = self._button("Group …", self.new_group,
+                                      enabled=False)
+        self.btn_group.setToolTip(
+            "Print touching provinces together, as one multi-colour model: "
+            "tick them, and every piece of the bar that runs only along them "
+            "(or along regions not printed) is fused in with them -- no "
+            "connectors, printed in place, drawn teal. Process All writes the "
+            "group as group_<name>.3mf, each province on its own filament and "
+            "the fused bar on the next. Split the bar where the group meets a "
+            "province outside it: a piece that runs along one too stays "
+            "loose, with dovetails.")
+        self.group_combo = QComboBox()
+        self.group_combo.setMinimumContentsLength(10)
+        self.group_combo.setToolTip(
+            "The print groups, each with its provinces in filament order. "
+            "Ungroup dissolves the one shown. The report below the rows says "
+            "how many pieces of bar are fused into them, and how many seams "
+            "between two members are still in a loose piece -- edged orange "
+            "on the map: split them off where the group meets a province "
+            "outside it, and they fuse.")
+        self.btn_ungroup = self._button("Ungroup", self.ungroup,
+                                        enabled=False)
+        self.btn_ungroup.setToolTip(
+            "Dissolve the print group shown: its provinces print on their "
+            "own again, and the bar between them with dovetails.")
+
+        self.btn_bambu = self._button("Bambu Settings …",
+                                      self.choose_bambu_project)
+        self.btn_bambu.setToolTip(
+            "Pick a project saved in Bambu Studio -- one with as many "
+            "filaments as your biggest print group has provinces, plus one "
+            "for its bar. A group's 3MF borrows its printer, process and "
+            "filaments, with the group's colours set on them: Bambu Studio "
+            "keeps each part on its own filament only in a file with a whole "
+            "set of its settings. Without one, a group loads all on one "
+            "filament (print.bambu_project, kept for next time).")
+
         self.grp_simplify = self._group(
             "Simplify", "Coast (mm)", self.coast_spin,
             "Shared (mm)", self.internal_spin)
@@ -1022,6 +1133,9 @@ class TerrainEditorTester(QMainWindow):
             "Angle (°)", self.sel_angle_spin,
             "Depth (mm)", self.sel_depth_spin,
             self.btn_sel_reset, self.btn_sel_delete)
+        self.grp_print_groups = self._group(
+            "Print groups", self.btn_group, self.group_combo,
+            self.btn_ungroup, self.btn_bambu)
 
         # One job a row: row 1 defines the borders (and saves and loads
         # them); row 2 is the bar -- how wide, what it takes in, where it is
@@ -1038,7 +1152,8 @@ class TerrainEditorTester(QMainWindow):
         borders_layout.addLayout(self._row(
             self.grp_connectors, self.grp_shape, self.grp_fit))
         borders_layout.addLayout(self._row(self.grp_by_hand,
-                                           self.grp_selected))
+                                           self.grp_selected,
+                                           self.grp_print_groups))
         borders_layout.addWidget(self.border_report)
 
         # -- stage 3: STL -- the original harness ----------------------------
@@ -1470,7 +1585,7 @@ class TerrainEditorTester(QMainWindow):
                 self.grp_seams, self.grp_corridor, self.grp_borders,
                 self.grp_connectors, self.grp_shape, self.grp_fit,
                 self.grp_by_hand, self.grp_selected, self.grp_splits,
-                self.grp_province,
+                self.grp_print_groups, self.grp_province,
                 self.grp_warp, self.grp_cut, self.grp_solid,
                 self.grp_everything, self.grp_bar)
 
@@ -1553,6 +1668,9 @@ class TerrainEditorTester(QMainWindow):
                 (self.btn_build_bar, "B"),
                 (self.btn_save_bar, "Ctrl+Shift+B"),
                 (self.btn_print_all, "Ctrl+E"),
+                (self.btn_bambu, "Ctrl+Shift+E"),
+                (self.btn_group, "G"),
+                (self.btn_ungroup, "U"),
         ):
             widget.setShortcut(QKeySequence(sequence))
             self._hint(widget, widget.shortcut())
@@ -1804,6 +1922,8 @@ class TerrainEditorTester(QMainWindow):
                                     in d.drop_reasons.items())
                     text += f" ({d.lobes_dropped} dropped: {why})"
             text += "."
+        if d.groups:
+            text += f" {self._groups_text().capitalize()}."
         return text + " Save them, or build the STLs on tab 3."
 
     def _invalidate_borders(self) -> None:
@@ -1851,6 +1971,11 @@ class TerrainEditorTester(QMainWindow):
         if not self.splits_editable() and self.btn_pick_pieces.isChecked():
             self.btn_pick_pieces.setChecked(False)
         self.lbl_pieces.setText(self._pieces_text())
+        self._refresh_group_combo()
+        groupable = self.borders is not None and not busy
+        self.btn_group.setEnabled(groupable and len(self._ungrouped()) >= 2)
+        self.btn_ungroup.setEnabled(groupable
+                                    and self.group_combo.count() > 0)
         editable = editable or splittable
         self.btn_lobe_undo.setEnabled(editable and bool(self._lobe_undo))
         if hasattr(self, "sel_angle_spin"):
@@ -2029,6 +2154,7 @@ class TerrainEditorTester(QMainWindow):
             pockets=self.chk_pockets.isChecked(),
             bar=self.borders is not None,
             bar_res_m=self.bar_res_spin.value(),
+            bambu_settings=self._bambu_settings(),
             config=load_files(*settings_files()))
 
     def process_all(self) -> None:
@@ -2056,7 +2182,8 @@ class TerrainEditorTester(QMainWindow):
                 self, "Write over files?",
                 f"{len(there)} file(s) in {Path(folder).name} will be "
                 "written over -- province STLs and frames, and the border "
-                "pieces there. Go on?") != QMessageBox.StandardButton.Yes:
+                "pieces and group models there. Go on?") \
+                != QMessageBox.StandardButton.Yes:
             return
         self.start_print_all(request)
 
@@ -2080,15 +2207,23 @@ class TerrainEditorTester(QMainWindow):
     def _on_printed_all(self, report) -> None:
         self._teardown_thread()
         self._set_busy(False)
-        self.status.setText(self._print_all_text(report))
+        text = self._print_all_text(report)
+        loose = sum(self.borders.straddle_flags()) if self.borders else 0
+        if loose:
+            text += (f" {loose} seam(s) between members of a group printed "
+                     "loose: split them off on the Borders tab to fuse them.")
+        self.status.setText(text)
 
     @staticmethod
     def _print_all_text(report) -> str:
         made = [p for p in report.provinces if p.path is not None]
+        models = [g for g in report.groups if g.path is not None]
         text = (f"Processed in {report.seconds:.0f} s: {len(made)} "
                 f"province STL(s)")
         if report.bar_paths:
-            text += f" and {len(report.bar_paths)} border piece(s)"
+            text += f", {len(report.bar_paths)} border piece(s)"
+        if models:
+            text += f", {len(models)} group model(s)"
         text += "."
         big = [p.name for p in made if not p.bed_fits]
         if big:
@@ -2100,9 +2235,57 @@ class TerrainEditorTester(QMainWindow):
             text += f" {p.name} FAILED: {p.error}"
         if report.bar_error:
             text += f" Border bar FAILED: {report.bar_error}"
+        for group in report.groups:
+            if group.error:
+                text += f" Group {group.name} FAILED: {group.error}"
+            elif not group.bed_fits:
+                text += f" Group {group.name} is too big for the bed."
+        if models and not all(g.filaments for g in models):
+            text += (" The group models load on one filament: pick a Bambu "
+                     "Studio project with Bambu Settings … to keep a "
+                     "filament per province.")
         if report.cancelled:
             text += " Stopped before the end."
         return text
+
+    def _bambu_settings(self):
+        """The Bambu Studio settings a print group borrows
+        (``print.bambu_project``), or None -- none set, none readable, or
+        no group to write."""
+        if self.borders is None or not self.borders.groups:
+            return None
+        path = _cfg("print.bambu_project")
+        if not path:
+            return None
+        try:
+            return read_project_settings(path)
+        except (OSError, ValueError) as exc:
+            logging.getLogger(__name__).warning(
+                "print.bambu_project not read: %s", exc)
+            return None
+
+    def choose_bambu_project(self) -> None:
+        """Ask for the Bambu Studio project print groups borrow from."""
+        start = _cfg("print.bambu_project") or self._save_dir()
+        path, _ = QFileDialog.getOpenFileName(
+            self, "A project saved in Bambu Studio", start, BAMBU_FILTER)
+        if path:
+            self.set_bambu_project(path)
+
+    def set_bambu_project(self, path) -> bool:
+        """Make ``path`` the project print groups borrow their settings
+        from, kept in this desk's settings; False if it holds none."""
+        try:
+            settings = read_project_settings(path)
+        except (OSError, ValueError) as exc:
+            self.status.setText(f"Bambu Settings not changed: {exc}")
+            return False
+        update_local("print.bambu_project", str(path))
+        printer = settings.get("printer_settings_id") or "its printer"
+        self.status.setText(
+            f"Print groups borrow {Path(path).name}'s settings: {printer}, "
+            f"{len(settings['filament_colour'])} filament(s).")
+        return True
 
     def _bar_warp(self) -> ReprojectParams:
         """The warp the bar's surface is read through: the bar's own
@@ -2125,7 +2308,11 @@ class TerrainEditorTester(QMainWindow):
                if bar.draped else
                f"flat {d:.1f} mm top -- import a DEM to drape it")
         text = (f"Border bar {w:.0f} x {h:.0f} mm, {top}, {bar.lobes} "
-                f"connector(s), in {len(bar.pieces)} piece(s) as planned.")
+                f"connector(s), in {len(bar.pieces)} piece(s) as planned")
+        if bar.groups:
+            text += (f", and the pieces fused into {len(bar.groups)} print "
+                     "group(s) (teal)")
+        text += "."
         if bar.too_big:
             text += (f" {bar.too_big} piece(s) will not fit the bed: add "
                      "splits on the Borders tab (Edit Splits).")
@@ -2329,6 +2516,99 @@ class TerrainEditorTester(QMainWindow):
         if skipped:
             text += f" ({', '.join(skipped)})"
         return text + (f", {big} too big" if big else ", all fit")
+
+    # -- stage 2: print groups -------------------------------------------------
+    def _ungrouped(self) -> list:
+        """The provinces in no print group yet."""
+        if self.borders is None:
+            return []
+        taken = {m for g in self.borders.groups for m in g.members}
+        return [name for name in self.borders.targets if name not in taken]
+
+    def new_group(self) -> None:
+        """Ask for a print group's name and provinces, then make it."""
+        if self.borders is None or self._thread is not None:
+            return
+        dialog = GroupDialog(self, self._ungrouped(),
+                             f"Group {len(self.borders.groups) + 1}")
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            name, members = dialog.name(), dialog.members()
+        finally:
+            dialog.deleteLater()
+        self.add_group(name, members)
+
+    def add_group(self, name: str, members) -> bool:
+        """Print ``members`` together as group ``name``, as one Undo step;
+        False, and why on the status line, if that cannot be."""
+        if self.borders is None:
+            return False
+        try:
+            groups = check_groups(
+                list(self.borders.groups) + [PrintGroup(name, tuple(members))],
+                self.borders.targets)
+        except ValueError as exc:
+            self.status.setText(f"No print group made: {exc}")
+            return False
+        made = groups[-1]
+        self._commit_groups(groups, f"Grouped {', '.join(made.members)} for "
+                                    f"printing as {made.name}.")
+        self.group_combo.setCurrentIndex(len(groups) - 1)
+        return True
+
+    def ungroup(self) -> None:
+        """Dissolve the print group shown, as one Undo step."""
+        index = self.group_combo.currentIndex()
+        if self.borders is None or not 0 <= index < len(self.borders.groups):
+            return
+        groups = list(self.borders.groups)
+        gone = groups.pop(index)
+        self._commit_groups(groups, f"Ungrouped {gone.name}.")
+
+    def _commit_groups(self, groups: list, message: str) -> None:
+        """Make ``groups`` the print groups, as one undoable step: the bar
+        and a member's pockets change with them."""
+        self._lobe_undo.append(self._snapshot())
+        self._lobe_redo.clear()
+        self.borders.groups = list(groups)
+        self.borders.lobes_edited = True
+        self._set_lobes(self.borders.lobes,
+                        f"{message} {self._groups_text().capitalize()}.")
+
+    def _refresh_group_combo(self) -> None:
+        """The combo lists the groups as they stand, keeping its place."""
+        groups = self.borders.groups if self.borders is not None else []
+        items = [f"{g.name}: {', '.join(g.members)}" for g in groups]
+        if items == [self.group_combo.itemText(i)
+                     for i in range(self.group_combo.count())]:
+            return
+        index = self.group_combo.currentIndex()
+        self.group_combo.blockSignals(True)
+        self.group_combo.clear()
+        self.group_combo.addItems(items)
+        if items:
+            self.group_combo.setCurrentIndex(min(max(index, 0),
+                                                 len(items) - 1))
+        self.group_combo.blockSignals(False)
+
+    def _groups_text(self) -> str:
+        """How the print groups stand: what is fused, what is left loose."""
+        d = self.borders
+        if d is None or not d.groups:
+            return "no groups"
+        n = len(d.groups)
+        fused = sum(len(d.group_pieces(i)) for i in range(n))
+        text = (f"{n} print group{'s' if n != 1 else ''}, {fused} "
+                f"piece{'s' if fused != 1 else ''} of bar fused in")
+        loose = sum(d.straddle_flags())
+        if loose:
+            text += (f", {loose} seam{'s' if loose != 1 else ''} between "
+                     "members still loose (orange): split them off")
+        big = [d.groups[i].name for i in d.group_too_big()]
+        if big:
+            text += f", too big for the bed: {', '.join(big)}"
+        return text
 
     def _on_edit_toggled(self, on: bool) -> None:
         if on:
@@ -2595,14 +2875,16 @@ class TerrainEditorTester(QMainWindow):
 
     def _snapshot(self):
         return (self.borders.lobes, self.borders.settings,
-                list(self.borders.splits), list(self.borders.removed))
+                list(self.borders.splits), list(self.borders.removed),
+                list(self.borders.groups))
 
     def _restore(self, snapshot, message: str) -> None:
-        lobes, settings, splits, removed = snapshot
+        lobes, settings, splits, removed, groups = snapshot
         edited = self.borders.lobes_edited
         self.borders.settings = settings
         self.borders.splits = list(splits)
         self.borders.removed = list(removed)
+        self.borders.groups = list(groups)
         if self._selected_split is not None \
                 and self._selected_split >= len(splits):
             self._selected_split = None
@@ -3197,7 +3479,8 @@ class TerrainEditorTester(QMainWindow):
     def _bar_colours(self):
         """Per-vertex colours for the bar: grey, and red on each piece too
         big for the bed -- or None (all grey) when every piece fits."""
-        return bar_vertex_colours(self.bar, BAR_COLOUR, TOO_BIG_BAR_COLOUR)
+        return bar_vertex_colours(self.bar, BAR_COLOUR, TOO_BIG_BAR_COLOUR,
+                                  GROUP_BAR_COLOUR)
 
     def _show_meshes(self, title: str, meshes) -> None:
         """Draw several meshes; ``None`` colours means the flat bar grey."""
@@ -3488,6 +3771,29 @@ class TerrainEditorTester(QMainWindow):
                     patch.set_zorder(1.2)
                     patch.set_linestyle("--")
                     drawn.append(patch)
+        if d.groups:
+            # A group's members pale teal, its fused pieces dark teal, and a
+            # members' seam still in a loose piece edged orange: split it.
+            for member in (m for g in d.groups for m in g.members):
+                for patch in self._fill(ax, d.targets.get(member),
+                                        GROUP_LAND_COLOUR, extent=False):
+                    patch.set_zorder(1.05)
+                    drawn.append(patch)
+            for piece, group, gone in zip(pieces, d.group_flags(),
+                                          d.removed_flags()):
+                if group is not None and not gone:
+                    for patch in self._fill(ax, piece, GROUP_COLOUR,
+                                            alpha=0.9, extent=False):
+                        patch.set_zorder(1.2)
+                        drawn.append(patch)
+            for piece, loose in zip(pieces, d.straddle_flags()):
+                if loose:
+                    for patch in self._fill(ax, piece, "none",
+                                            edge=STRADDLE_COLOUR,
+                                            extent=False):
+                        patch.set_zorder(1.3)
+                        patch.set_linewidth(2.0)
+                        drawn.append(patch)
         for i in d.too_big():
             for patch in self._fill(ax, pieces[i], TOO_BIG_COLOUR,
                                     alpha=0.9, extent=False):

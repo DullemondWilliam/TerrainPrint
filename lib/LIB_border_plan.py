@@ -12,12 +12,13 @@ carving cut off to it and fills its pinholes, and places the dovetail
 connectors (``LIB_border_connectors``), held to the rules of
 ``LIB_connector_rules``.  A ``BorderDefinition`` then answers the questions
 the editor asks of it while it is worked on -- each connector's fault, the
-pieces the splits cut the bar into, which of them are too big for the bed --
-and keeps the answers until what they depend on changes.
+pieces the splits cut the bar into, which of them are too big for the bed,
+which are fused into a print group (``PrintGroup``) -- and keeps the answers
+until what they depend on changes.
 
 ``write_borders`` / ``read_borders`` are Save Borders and Load Borders: the
 corridor, each trimmed province, the connectors as they were left, the
-splits, and the settings they were shaped by.
+splits, the print groups, and the settings they were shaped by.
 
 Pure geometry and files, no Qt: split out of ``UI_terrain_editor.py``.
 """
@@ -937,7 +938,8 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
     Save Borders: ``borders.geojson`` + ``name_<province>.geojson`` per
     trimmed target -- the folder layout ``build_border_from_dir`` reads --
     with the connectors as they stand (``connectors.geojson``), the splits
-    (``splits.geojson``) and the settings (``borders_settings.json``).
+    (``splits.geojson``), the print groups (``print_groups.json``) and the
+    settings (``borders_settings.json``).
 
     Every file is written in the working CRS (``crs.working``), the frame
     the borders are built in, so a folder reloads exactly as it was saved.

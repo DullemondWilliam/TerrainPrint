@@ -42,7 +42,7 @@ Check that everything works by running the test suite. Run it with pytest;
 | `Data/JSonProvinces-Cleaned/` | Provinces after the island editor: where you save to. |
 | `Data/Canada120m-Orig/Canada120m.tif` | The national DEM, 120 m pixels, in EPSG:3979. |
 | `Data/Canada120m-3347/Canada120m_3347.tif` | The same DEM already in the print CRS (EPSG:3347). |
-| `Data/Border/` | Saved borders: the corridor, trimmed provinces, connectors, splits. |
+| `Data/Border/` | Saved borders: the corridor, trimmed provinces, connectors, splits, print groups. |
 | `Data/STL/` | Where the STLs are written. |
 
 The US states in `JSon-Provinces-Orig` (`US_*.geojson`) are there as
@@ -270,9 +270,29 @@ fills) and places the **connectors** that lock the bar to them.
    split and press **Remove** (Backspace) to take it away. A piece that will not
    fit the bed at any angle is drawn red. **Pieces** lets you click a piece of
    bar to leave it out of the build.
-6. **Save …** (Ctrl+B) writes the borders, connectors and splits to a folder such
-   as `Data/Border`. **Load …** (Ctrl+L) reads them back so you can carry on
-   later. Import the same provinces first.
+6. **Group small provinces (optional).** Some provinces are too small to
+   print well on their own, and the bar pieces between them are smaller still.
+   Nova Scotia, New Brunswick and PEI are an example. Under **Print groups**,
+   **Group …** (G) asks for a name and the provinces to print together. Process
+   All then writes them as one multi-colour model, with each province on its
+   own filament:
+   - Every piece of bar that runs only along the group's provinces, or along
+     regions that aren't printed (like Maine), is **fused** in with them. It
+     has no connectors, the provinces get no pockets for it, and it prints on
+     one more filament of its own. The map draws the group's provinces pale
+     teal and the fused pieces dark teal.
+   - Where the group meets a province outside it (New Brunswick and Québec),
+     the bar stays a loose piece with dovetails, as usual. So **split the bar
+     where the group's border meets that province's**. A loose piece that
+     still holds a seam between two of the group's provinces is edged
+     **orange** until you do.
+
+   **Ungroup** (U) dissolves the group shown. **Bambu Settings …**
+   (Ctrl+Shift+E) picks a project you have saved in Bambu Studio: see
+   [Process All](#process-all).
+7. **Save …** (Ctrl+B) writes the borders, connectors, splits and print groups
+   to a folder such as `Data/Border`. **Load …** (Ctrl+L) reads them back so you
+   can carry on later. Import the same provinces first.
 
 Every edit on this tab can be undone (**Undo** Ctrl+Z, **Redo** Ctrl+Shift+Z).
 
@@ -309,7 +329,24 @@ It writes:
 
 - `<province>.stl` with `<province>.frame.json` beside it, for each province;
 - `border_<province>_01.stl`, `_02` … for the bar's pieces, each named after the
-  province it runs along most.
+  province it runs along most;
+- `group_<name>.3mf` for each print group: its provinces and the bar pieces
+  fused into them, as one object with a part per province plus one for the
+  bar. A province in a group gets no `<province>.stl` of its own, so nothing is
+  printed twice.
+
+Bambu Studio keeps a filament per part only in a file that carries a full set
+of its own settings. So a group's 3MF copies them from a project you saved in
+Bambu Studio, which you pick with **Bambu Settings …** on the Borders tab. The
+project needs as many filaments as your biggest group has provinces, plus one
+for the bar. The group's colours are set on those filaments, and you can change
+them in Bambu Studio. Without a project the group still loads, with every part
+on the first filament.
+
+Each province is meshed from its pixel centres, so along a straight edge it
+stops half a pixel short of the bar. A fused piece therefore reaches a little
+way under the provinces beside it (half the coarsest crop pixel, plus 0.05 mm,
+and at least 0.1 mm), so the seam cannot open.
 
 The `.frame.json` sidecar records the settings the piece was built with. A piece
 built under different map-wide settings (scale, exaggeration, base, floor,
@@ -337,6 +374,7 @@ Most settings are on screen. A few are only in the files: edit
 | `print.border_thickness_mm` | 2.0 | The border bar's minimum height. |
 | `print.dovetail_mm` | 1.0 | The connector layer's height, and the pocket depth. |
 | `print.border_res_m` | 1000 | The DEM resolution the bar's top is draped at. |
+| `print.bambu_project` | (none) | The Bambu Studio project print groups copy their printer and filaments from (**Bambu Settings …**). |
 | `seam.nozzle_mm` | 0.4 | Your nozzle width: the shortest run worth printing. |
 | `terrain.max_triangles` | 3000000 | The most triangles a province STL may have. |
 
@@ -362,6 +400,13 @@ Move, turn or shrink it until it turns back, or delete it.
 
 **A piece of bar is red**: it will not fit the bed at any angle. Add a split
 across it on the Borders tab.
+
+**A piece of bar is edged orange**: it holds a seam between two provinces of a
+print group but also runs along a province outside the group, so the seam
+prints loose. Split it where the group meets the outside province.
+
+**A group's 3MF loads all on one filament**: pick a project saved in Bambu
+Studio with **Bambu Settings …**, and run Process All again.
 
 **Saved borders will not load**: import the same provinces on the Import tab
 first; the borders are matched to them by name.
