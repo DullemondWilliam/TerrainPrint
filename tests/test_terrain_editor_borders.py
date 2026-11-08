@@ -33,13 +33,13 @@ from lib import LIB_border_connectors as BC
 from lib import LIB_border_plan as BP
 from lib import LIB_connector_rules as CR
 from lib.LIB_border_connectors import lobe_at
-from lib.LIB_project_config import get as cfg
+from lib.LIB_project_config import get as cfg, shipped
 
 pytestmark = pytest.mark.usefixtures("qapp")
 
 WORK = "EPSG:3347"
 KM = 1000.0
-SCALE = cfg("print.scale")
+SCALE = shipped("print.scale")   # the suite runs on the shipped settings
 MPM = SCALE / 1000.0
 
 # Two printed provinces side by side, a surrounding region across the top of
