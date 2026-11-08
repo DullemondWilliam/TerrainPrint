@@ -382,7 +382,9 @@ def test_the_ruler_runs_in_a_process_and_reports_its_close(qtbot, tmp_path,
     stand_in.write_text("raise SystemExit(0)\n", encoding="utf-8")
     monkeypatch.setattr(M, "SCREEN_RULER", stand_in)
     monkeypatch.setattr(M.ScreenRulerLauncher, "_launch", REAL_LAUNCH)
-    launcher = M.ScreenRulerLauncher()
+    owner = M.IslandEditor()                     # as in the app: a window owns it
+    qtbot.addWidget(owner)
+    launcher = M.ScreenRulerLauncher(owner)
     closed = []
     assert launcher.open(lambda: closed.append(True), pytest.fail)
     qtbot.waitUntil(lambda: bool(closed), timeout=20_000)
