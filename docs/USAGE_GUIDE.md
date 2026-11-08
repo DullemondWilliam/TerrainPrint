@@ -42,7 +42,7 @@ Check that everything works by running the test suite. Run it with pytest;
 | `Data/JSonProvinces-Cleaned/` | Provinces after the island editor: where you save to. |
 | `Data/Canada120m-Orig/Canada120m.tif` | The national DEM, 120 m pixels, in EPSG:3979. |
 | `Data/Canada120m-3347/Canada120m_3347.tif` | The same DEM already in the print CRS (EPSG:3347). |
-| `Data/Border/` | Saved borders: the corridor, trimmed provinces, connectors, splits, print groups. |
+| `Data/Border/` | Saved borders: the corridor, trimmed provinces, connectors, splits, bridges, print groups. |
 | `Data/STL/` | Where the STLs are written. |
 
 The US states in `JSon-Provinces-Orig` (`US_*.geojson`) are there as
@@ -290,8 +290,29 @@ fills) and places the **connectors** that lock the bar to them.
    **Ungroup** (U) dissolves the group shown. **Bambu Settings …**
    (Ctrl+Shift+E) picks a project you have saved in Bambu Studio: see
    [Process All](#process-all).
-7. **Save …** (Ctrl+B) writes the borders, connectors, splits and print groups
-   to a folder such as `Data/Border`. **Load …** (Ctrl+L) reads them back so you
+7. **Bridge islands (optional).** An island has no border with anything, so
+   nothing holds it to the rest of the print. Under **Bridges**, turn on
+   **Draw Bridge** (W). Click a point on the island, click across the water
+   (add more points to go round a headland), and double-click on the other
+   coast, or press Enter. Esc lets a half-drawn bridge go.
+   - The bridge is the corridor's width and stops at both coasts. It becomes
+     a piece of the bar like any other: you can split it, and the map draws
+     it slate.
+   - In a print group it is **fused**, like the seams. PEI is held to New
+     Brunswick across the Confederation Bridge's strait (about 13 km) and to
+     Nova Scotia across the Wood Islands ferry route (about 22 km).
+   - Outside a group nothing holds it: its ends are too narrow for a
+     connector's pocket. It is drawn pale and not built, so put the
+     provinces it joins in a print group.
+   - A bridge must start and end on printed provinces, or on the corridor,
+     and cross one stretch of water. If it crosses land on the way, draw one
+     bridge for each stretch.
+
+   Click a bridge to select it; **Remove** (Shift+W) takes it away. Defining
+   the borders again keeps the bridges, as long as each still reaches land.
+   Over the sea the bridge's top sits at the base height.
+8. **Save …** (Ctrl+B) writes the borders, connectors, splits, bridges and
+   print groups to a folder such as `Data/Border`. **Load …** (Ctrl+L) reads them back so you
    can carry on later. Import the same provinces first.
 
 Every edit on this tab can be undone (**Undo** Ctrl+Z, **Redo** Ctrl+Shift+Z).
@@ -400,6 +421,13 @@ Move, turn or shrink it until it turns back, or delete it.
 
 **A piece of bar is red**: it will not fit the bed at any angle. Add a split
 across it on the Borders tab.
+
+**A bridge is dashed red**: it no longer reaches from one province to
+another. That can happen when a saved folder is loaded with different
+provinces. Remove it and draw it again.
+
+**A bridge is drawn pale**: nothing holds it. Put the provinces it joins in
+a print group.
 
 **A piece of bar is edged orange**: it holds a seam between two provinces of a
 print group but also runs along a province outside the group, so the seam

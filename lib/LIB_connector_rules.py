@@ -14,8 +14,9 @@ lobe breaks, ``FAULTS`` / ``STANDING_FAULTS`` / ``FAULT_COUNTS`` say it in
 words for a refused placement, a connector already standing, and Define's
 report.
 
-Everything here is handed a *definition* -- an object with ``border``,
-``targets``, ``lobes``, ``settings`` (a ``BorderSettings``) and ``land()``,
+Everything here is handed a *definition* -- an object with ``corridor()``
+(the bar, bridges and all), ``targets``, ``lobes``, ``settings`` (a
+``BorderSettings``) and ``land()``,
 as ``LIB_border_plan.BorderDefinition`` is -- and reads nothing else, so it
 runs off the UI thread and tests call it directly.
 
@@ -133,10 +134,10 @@ def _fault(lobe, definition, others, p, land) -> str:
     code = _own_fault(lobe, definition, p, land)
     if code:
         return code
-    reach = lobe.difference(definition.border)
+    reach = lobe.difference(definition.corridor())
     gap = p.clearance_mm * p.mpm
     for other in others:
-        if _crowds(lobe, reach, other, other.difference(definition.border)
+        if _crowds(lobe, reach, other, other.difference(definition.corridor())
                    if _near(lobe, other, gap) else None, gap):
             return "crowded"
     return ""
@@ -152,19 +153,19 @@ def _own_fault(lobe, definition, p, land) -> str:
     if neck_m < floor_m * (1 - 1e-6):
         return "thin"
     root_m2 = p.overlap_mm * p.mpm * neck_m          # an unturned root's area
-    in_bar = lobe.intersection(d.border)
+    in_bar = lobe.intersection(d.corridor())
     if in_bar.area < _ROOT_HOLD_FRAC * root_m2:
         return "detached"
     if _pieces(in_bar, lobe) > 1 \
-            or _pieces(lobe.difference(d.border), lobe) > 1:
+            or _pieces(lobe.difference(d.corridor()), lobe) > 1:
         return "recrosses"
     if lobe.intersection(land).area < p.min_overlap_frac * lobe.area:
         return "no_province"
     targets = list(d.targets.values())
-    if _owners(lobe, d.border, targets) != 1:
+    if _owners(lobe, d.corridor(), targets) != 1:
         return "two_provinces"
     gap = p.clearance_mm * p.mpm
-    pocket = lobe.buffer(gap).difference(d.border)
+    pocket = lobe.buffer(gap).difference(d.corridor())
     owner = max(targets, key=lambda geom: pocket.intersection(geom).area)
     if pocket.difference(owner).area > _ESCAPE_FRAC * lobe.area:
         return "escapes"
@@ -216,10 +217,10 @@ def place_connector(definition: BorderDefinition, x: float, y: float,
     ``(None, reason)``.
     """
     d = definition
-    if d.border is None:
+    if d.corridor() is None:
         return None, "There is no corridor to put a connector on."
     p = d.settings.connector_params()
-    lobe = lobe_at(d.border, x, y, p, angle_deg, scale)
+    lobe = lobe_at(d.corridor(), x, y, p, angle_deg, scale)
     if lobe is None:
         return None, "No connector fits there."
     others = [other for i, other in enumerate(d.lobes) if i != ignore]
@@ -243,13 +244,13 @@ def reshape_connectors(definition: BorderDefinition,
     counted.  The rest keep their order.
     """
     d = definition
-    if d.border is None or not d.lobes:
+    if d.corridor() is None or not d.lobes:
         return list(d.lobes), 0
     old, new = d.settings.connector_params(), settings.connector_params()
     kept, dropped = [], 0
     for lobe in d.lobes:
-        x, y, angle, scale = lobe_pose(lobe, d.border, old)
-        reshaped = lobe_at(d.border, x, y, new, angle, scale)
+        x, y, angle, scale = lobe_pose(lobe, d.corridor(), old)
+        reshaped = lobe_at(d.corridor(), x, y, new, angle, scale)
         if reshaped is None:
             dropped += 1
         else:
@@ -295,7 +296,7 @@ def connector_pose(definition, index: int) -> tuple:
     """``(x, y, angle_deg, scale)`` of connector ``index``: where it meets
     the corridor, its turn from square, and its size (see ``lobe_pose``)."""
     d = definition
-    return lobe_pose(d.lobes[index], d.border, d.settings.connector_params())
+    return lobe_pose(d.lobes[index], d.corridor(), d.settings.connector_params())
 
 
 def handle_at(definition, index: int) -> tuple:

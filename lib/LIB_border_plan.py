@@ -14,11 +14,12 @@ connectors (``LIB_border_connectors``), held to the rules of
 the editor asks of it while it is worked on -- each connector's fault, the
 pieces the splits cut the bar into, which of them are too big for the bed,
 which are fused into a print group (``PrintGroup``) -- and keeps the answers
-until what they depend on changes.
+until what they depend on changes.  Bridges (``Bridge``), drawn by hand across
+water, join the corridor there: an island is held to the bar by one.
 
 ``write_borders`` / ``read_borders`` are Save Borders and Load Borders: the
 corridor, each trimmed province, the connectors as they were left, the
-splits, the print groups, and the settings they were shaped by.
+splits, the bridges, the print groups, and the settings they were shaped by.
 
 Pure geometry and files, no Qt: split out of ``UI_terrain_editor.py``.
 """
@@ -61,6 +62,73 @@ SPLITS_NAME = "splits.geojson"
 REMOVED_NAME = "removed_pieces.geojson"
 #: Where the print groups are saved beside a Borders folder.
 GROUPS_NAME = "print_groups.json"
+#: Where the bridges are saved beside a Borders folder: each the line drawn,
+#: with its width.
+BRIDGES_NAME = "bridges.geojson"
+
+
+@dataclass(frozen=True)
+class Bridge:
+    """
+    A strip of bar drawn by hand across water, from one printed province to
+    another (or to the corridor): what holds an island to the rest.
+
+    The line is as drawn, ends on land; the strip is the line widened to
+    ``width_mm`` and cut back to the coasts (:func:`bridge_shape`), so it
+    never takes land from a province.  It joins the corridor as any other
+    stretch of bar: it can be split, and in a print group it is fused in.
+    Outside one it is bare -- a connector's pocket at an end that narrow
+    runs past the coast -- and not built.
+    """
+    line: LineString
+    width_mm: float
+
+
+def bridge_shape(definition, line, width_mm: float):
+    """
+    The strip of bar ``line`` lays down across the water, and why not when
+    it cannot: ``(polygon, "")`` or ``(None, reason)``.
+
+    The line is widened to ``width_mm`` (flat at the ends, round at the
+    bends) and everything on land taken away -- every region, printed or
+    not, and the corridor, which is bar already -- so it ends exactly at the coasts.  What is left must be one
+    stretch of water joining two printed provinces, or a printed province
+    and the corridor; scraps that touch fewer (where the stroke clips a bay
+    beside the crossing, or runs on past the far coast) are let go.  Refused where it joins nothing, where
+    it crosses land on the way -- two stretches of water, draw one bridge
+    for each -- and where it lands only on regions not printed.
+    """
+    d = definition
+    mpm = d.settings.mpm
+    if width_mm <= 0:
+        return None, "A bridge needs a width."
+    if line is None or line.length < width_mm * mpm:
+        return None, "Draw the bridge from one coast to another."
+    strip = line.buffer(width_mm * mpm / 2, cap_style="flat",
+                        join_style="round")
+    land = [geom for geom in d.simplified.values() if geom is not None]
+    land += [geom for geom in d.targets.values() if geom is not None]
+    if d.border is not None:
+        land.append(d.border)        # already bar: a folder read back has
+                                     # no outline under the corridor
+    water = _repair(strip.difference(_safe_union(land))) if land else strip
+    if water is None or water.is_empty:
+        return None, "The bridge lies all on land: draw it across the water."
+    touch = 0.01 * mpm
+    anchors = [(name, geom) for name, geom in d.targets.items()
+               if geom is not None]
+    if d.border is not None:
+        anchors.append(("the corridor", d.border))
+    spans = [part for part in _polys(water)
+             if len({name for name, geom in anchors
+                     if part.distance(geom) <= touch}) >= 2]
+    if not spans:
+        return None, ("A bridge must reach from one printed province to "
+                      "another across the water: start and end it on land.")
+    if len(spans) > 1:
+        return None, ("It crosses land on the way: draw a bridge for each "
+                      "stretch of water.")
+    return spans[0], ""
 
 
 @dataclass(frozen=True)
@@ -284,6 +352,11 @@ class BorderDefinition:
     #: (:class:`PrintGroup`): the bar pieces only they lie along are fused
     #: in with them rather than printed loose.
     groups: list = field(default_factory=list)
+    #: Strips of bar drawn across water (:class:`Bridge`): part of the bar
+    #: wherever it is asked for (:meth:`corridor`).
+    bridges: list = field(default_factory=list)
+    #: corridor(), with what it was worked out for.
+    _bar: tuple = field(default=None, repr=False, compare=False, init=False)
     _pieces: list = field(default=None, repr=False, compare=False,
                           init=False)
     #: piece_provinces() and straddle_flags(), with what they were worked
@@ -347,7 +420,7 @@ class BorderDefinition:
         the neighbours come from a spatial index, and the whole answer stands
         until the connectors change.
         """
-        if self.border is None:
+        if self.corridor() is None:
             return ["" for _ in self.lobes]
         self._check_fault_key()
         ids = (tuple(map(id, self.lobes)), tuple(map(id, self.splits)))
@@ -390,7 +463,7 @@ class BorderDefinition:
     def _check_fault_key(self) -> None:
         """Forget every measurement made under other settings, another
         corridor or other provinces."""
-        key = (self.settings, id(self.border),
+        key = (self.settings, id(self.corridor()),
                tuple(id(g) for g in self.targets.values()))
         if self._fault_key != key:
             self._fault_cache.clear()
@@ -404,12 +477,42 @@ class BorderDefinition:
         for lobe in lobes:
             self._fault_cache[id(lobe)] = (lobe, "", None)
 
+    def bridge_shapes(self) -> list:
+        """Each bridge's strip of bar (:func:`bridge_shape`), or None for
+        one that no longer joins anything -- the provinces were defined
+        again under it."""
+        return list(self._corridor_state()[1])
+
+    def corridor(self):
+        """The whole bar: the corridor Define carved and every bridge
+        drawn across the water, as one geometry, or None.  Kept until the
+        corridor, the bridges or the provinces change."""
+        return self._corridor_state()[0]
+
+    def _corridor_state(self) -> tuple:
+        key = (id(self.border), tuple(self.bridges), self.settings.mpm,
+               tuple(id(g) for g in self.targets.values()))
+        if self._bar is None or self._bar[0] != key:
+            shapes = [bridge_shape(self, b.line, b.width_mm)[0]
+                      for b in self.bridges]
+            drawn = [shape for shape in shapes if shape is not None]
+            if not drawn:
+                whole = self.border
+            else:
+                whole = _repair(_safe_union(
+                    ([self.border] if self.border is not None else [])
+                    + drawn))
+            self._bar = (key, whole, shapes)
+        return self._bar[1], self._bar[2]
+
     def pieces(self) -> list:
-        """The bar's corridor, cut at every split: one polygon per printed
-        piece.  Kept until the corridor or the splits change."""
-        if self.border is None:
+        """The bar -- corridor and bridges -- cut at every split: one
+        polygon per printed piece.  Kept until the bar or the splits
+        change."""
+        bar = self.corridor()
+        if bar is None:
             return []
-        key = (id(self.border), tuple(map(id, self.splits)))
+        key = (id(bar), tuple(map(id, self.splits)))
         if self._pieces_key != key:
             # Each part by every cut across it at once: a ring of bar (round a
             # province with corridor on every side) does not come apart at
@@ -417,7 +520,7 @@ class BorderDefinition:
             # The part's outline and its cuts are noded together and every
             # face inside the part is a piece -- holes and all.
             geoms = []
-            for geom in _polys(self.border):
+            for geom in _polys(bar):
                 cuts = [cut for cut in self.splits if geom.intersects(cut)]
                 if not cuts:
                     geoms.append(geom)
@@ -643,7 +746,7 @@ class BorderDefinition:
         """``lobe`` outside the corridor, measured once."""
         hit = self._fault_cache[id(lobe)]
         if hit[2] is None:
-            hit = (hit[0], hit[1], lobe.difference(self.border))
+            hit = (hit[0], hit[1], lobe.difference(self.corridor()))
             self._fault_cache[id(lobe)] = hit
         return hit[2]
 
@@ -882,6 +985,13 @@ def read_borders(folder: Path, settings: "BorderSettings | None" = None):
     if removed.exists():
         result.removed = list(read(removed).geometry)
     result.groups = _read_groups(folder / GROUPS_NAME, result.targets)
+    bridges = folder / BRIDGES_NAME
+    if bridges.exists():
+        frame = read(bridges)
+        widths = (frame["width_mm"] if "width_mm" in frame.columns
+                  else [settings.width_mm] * len(frame))
+        result.bridges = [Bridge(LineString(geom.coords), float(width))
+                          for geom, width in zip(frame.geometry, widths)]
     return result
 
 
@@ -938,8 +1048,10 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
     Save Borders: ``borders.geojson`` + ``name_<province>.geojson`` per
     trimmed target -- the folder layout ``build_border_from_dir`` reads --
     with the connectors as they stand (``connectors.geojson``), the splits
-    (``splits.geojson``), the print groups (``print_groups.json``) and the
-    settings (``borders_settings.json``).
+    (``splits.geojson``), the bridges (``bridges.geojson``), the print groups
+    (``print_groups.json``) and the settings (``borders_settings.json``).
+    ``borders.geojson`` is the corridor Define carved, without the bridges:
+    they are saved apart, so each can be taken away again.
 
     Every file is written in the working CRS (``crs.working``), the frame
     the borders are built in, so a folder reloads exactly as it was saved.
@@ -968,7 +1080,7 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
     connectors = folder / CONNECTORS_NAME
     if d.lobes:
         p = d.settings.connector_params()
-        poses = [lobe_pose(lobe, d.border, p) for lobe in d.lobes]
+        poses = [lobe_pose(lobe, d.corridor(), p) for lobe in d.lobes]
         frame = gpd.GeoDataFrame(
             {"name": [f"connector_{i}" for i in range(1, len(d.lobes) + 1)],
              "angle_deg": [round(pose[2], 3) for pose in poses],
@@ -1007,6 +1119,16 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
         written.append(groups)
     elif groups.exists():
         groups.unlink()
+    bridges = folder / BRIDGES_NAME
+    if d.bridges:
+        gpd.GeoDataFrame(
+            {"name": [f"bridge_{i}" for i in range(1, len(d.bridges) + 1)],
+             "width_mm": [b.width_mm for b in d.bridges]},
+            geometry=[b.line for b in d.bridges], crs=EPSG_WORKING,
+        ).to_crs(default_crs).to_file(bridges, driver="GeoJSON")
+        written.append(bridges)
+    elif bridges.exists():
+        bridges.unlink()
     # The settings the connectors were shaped by, so Load Borders can
     # rebuild them as they were -- a connector's turn and size are read off
     # its outline against these.

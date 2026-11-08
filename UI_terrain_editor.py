@@ -279,6 +279,17 @@ still holds a seam between two members is edged orange until a split parts
 the two. **Ungroup** (U) dissolves the group selected. Both are Undo steps,
 saved with the borders (``print_groups.json``).
 
+*An island is bridged by hand.*  **Draw Bridge** (W) under Bridges lays a
+strip of bar across the water: click points from one coast to the other and
+double-click (or press Enter) to finish; Esc lets it go.  The strip is the
+corridor's width, cut back to the coasts (``LIB_border_plan.bridge_shape``),
+and joins the bar as any other stretch of it: it can be split, and in a print
+group it is fused in (how PEI prints with New Brunswick and Nova Scotia).
+Outside a group nothing holds it -- a connector's pocket at an end that
+narrow runs past the coast -- so it is drawn pale and not built.  Click a bridge to select it, and **Remove** (Shift+W) takes it
+away.  Each is one Undo step, saved with the borders (``bridges.geojson``),
+and kept when the borders are defined again.
+
 *Pockets need the print CRS.*  Lobes are generated in EPSG:3347 and the solid's
 ``origin_m`` is in whatever CRS the raster stage produced, so pocketing a solid
 built in any other CRS is refused rather than carved in the wrong place.
@@ -305,7 +316,7 @@ from matplotlib.patches import PathPatch
 from matplotlib.path import Path as MplPath
 from rasterio.crs import CRS
 from rasterio.enums import Resampling
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 from vispy import scene
@@ -325,9 +336,10 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 from lib.LIB_border_bar import (BarResult, bar_vertex_colours, build_bar,
                                 build_draped_bar, split_at)
 from lib.LIB_border_connectors import _polys, lobe_at
-from lib.LIB_border_plan import (EPSG_WORKING, SHAPE_FIELDS,
+from lib.LIB_border_plan import (EPSG_WORKING, SHAPE_FIELDS, Bridge,
                                  BorderDefinition, BorderSettings, PrintGroup,
-                                 _vertex_count, check_groups, define_borders,
+                                 _vertex_count, bridge_shape, check_groups,
+                                 define_borders,
                                  load_border_settings, load_region,
                                  read_borders, write_borders)
 from lib.LIB_connector_rules import (FAULT_COUNTS, STANDING_FAULTS,
@@ -789,6 +801,11 @@ class TerrainEditorTester(QMainWindow):
         # Connector editing: undo/redo hold whole lobe lists, the press is in
         # screen pixels, the drag is the index of the lobe being moved.
         self._selected_split: int | None = None   #: the split clicked
+        self._selected_bridge: int | None = None  #: the bridge clicked
+        #: The bridge being drawn: the points clicked so far.
+        self._bridge_points: list = []
+        #: Bridges kept for the next Define while the borders are stale.
+        self._kept_bridges: list = []
         self._lobe_undo: list = []
         self._lobe_redo: list = []
         self._press = None
@@ -1005,6 +1022,21 @@ class TerrainEditorTester(QMainWindow):
         self.btn_remove_split = self._button("Remove", self.remove_split,
                                              enabled=False)
         self.btn_remove_split.setToolTip("Remove the selected split.")
+        self.btn_draw_bridge = self._button("Draw Bridge", None,
+                                            enabled=False)
+        self.btn_draw_bridge.setCheckable(True)
+        self.btn_draw_bridge.setToolTip(
+            "Draw a strip of bar across water, to hold an island to the rest "
+            "-- PEI to New Brunswick or Nova Scotia. With this on, click "
+            "points from one coast to the other and double-click (or press "
+            "Enter) to finish; Esc lets it go. It is the corridor's width and "
+            "stops at the coasts, and joins the bar like any other stretch. "
+            "Put the provinces it joins in a print group, or nothing holds "
+            "it and it is not built. Click a bridge to select it.")
+        self.btn_draw_bridge.toggled.connect(self._on_bridges_toggled)
+        self.btn_remove_bridge = self._button("Remove", self.remove_bridge,
+                                              enabled=False)
+        self.btn_remove_bridge.setToolTip("Remove the selected bridge.")
         self.btn_pick_pieces = self._button("Pieces", None, enabled=False)
         self.btn_pick_pieces.setCheckable(True)
         self.btn_pick_pieces.setToolTip(
@@ -1128,6 +1160,8 @@ class TerrainEditorTester(QMainWindow):
         self.grp_splits = self._group(
             "Splits", self.btn_edit_splits, self.btn_remove_split,
             self.btn_pick_pieces, self.lbl_pieces)
+        self.grp_bridges = self._group(
+            "Bridges", self.btn_draw_bridge, self.btn_remove_bridge)
         self.grp_selected = self._group(
             "Selected connector", self.sel_label,
             "Angle (°)", self.sel_angle_spin,
@@ -1138,7 +1172,7 @@ class TerrainEditorTester(QMainWindow):
             self.btn_ungroup, self.btn_bambu)
 
         # One job a row: row 1 defines the borders (and saves and loads
-        # them); row 2 is the bar -- how wide, what it takes in, where it is
+        # them, and draws the bridges Define cannot make); row 2 is the bar -- how wide, what it takes in, where it is
         # cut; row 3 is the connectors on it, where they go and what shape
         # they are; row 4 is editing them by hand, and the one selected.
         borders_page = QWidget()
@@ -1146,7 +1180,8 @@ class TerrainEditorTester(QMainWindow):
         borders_layout.setContentsMargins(4, 4, 4, 4)   # docs/UI_GUIDE.md §1
         borders_layout.setSpacing(4)
         borders_layout.addLayout(self._row(
-            self.grp_simplify, self.grp_seams, self.grp_borders))
+            self.grp_simplify, self.grp_seams, self.grp_borders,
+            self.grp_bridges))
         borders_layout.addLayout(self._row(self.grp_corridor,
                                            self.grp_splits))
         borders_layout.addLayout(self._row(
@@ -1585,7 +1620,7 @@ class TerrainEditorTester(QMainWindow):
                 self.grp_seams, self.grp_corridor, self.grp_borders,
                 self.grp_connectors, self.grp_shape, self.grp_fit,
                 self.grp_by_hand, self.grp_selected, self.grp_splits,
-                self.grp_print_groups, self.grp_province,
+                self.grp_bridges, self.grp_print_groups, self.grp_province,
                 self.grp_warp, self.grp_cut, self.grp_solid,
                 self.grp_everything, self.grp_bar)
 
@@ -1659,6 +1694,8 @@ class TerrainEditorTester(QMainWindow):
                 (self.btn_edit_splits, "X"),
                 (self.btn_remove_split, "Backspace"),
                 (self.btn_pick_pieces, "K"),
+                (self.btn_draw_bridge, "W"),
+                (self.btn_remove_bridge, "Shift+W"),
                 (self.btn_sel_reset, "R"),
                 (self.btn_sel_delete, QKeySequence.StandardKey.Delete),
                 (self.btn_run, "C"),
@@ -1856,13 +1893,27 @@ class TerrainEditorTester(QMainWindow):
     def _on_borders(self, definition) -> None:
         self._teardown_thread()
         self._set_busy(False)
+        # The bridges were drawn by hand: they outlast Define, as long as
+        # each still joins something.
+        old = self.borders.bridges if self.borders is not None \
+            else self._kept_bridges
+        definition.bridges = [b for b in old if bridge_shape(
+            definition, b.line, b.width_mm)[0] is not None]
+        lost = len(old) - len(definition.bridges)
         self.apply_borders(definition)
+        if lost:
+            self.status.setText(
+                f"{self.status.text()} {lost} bridge(s) dropped: they no "
+                "longer join two provinces.".strip())
 
     def apply_borders(self, definition: BorderDefinition) -> None:
         """Adopt a border definition: report it, draw it, hand it to stage 3."""
         self.borders = definition
         self._selected = None
         self._selected_split = None
+        self._selected_bridge = None
+        self._bridge_points = []
+        self._kept_bridges = []
         self._lobe_undo.clear()
         self._lobe_redo.clear()
         self._invalidate_bar()
@@ -1905,7 +1956,8 @@ class TerrainEditorTester(QMainWindow):
             text += " No corridor: the provinces touch nothing."
         else:
             text += (f" Bar in {self._pieces_text()} "
-                     f"({len(d.splits)} split(s)).")
+                     f"({len(d.splits)} split(s)"
+                     f"{self._bridges_text()}).")
             text += f" Corridor {s.width_mm:.2f} mm"
             if d.enclaves:
                 text += (f", {d.enclaves} enclave(s) "
@@ -1931,7 +1983,10 @@ class TerrainEditorTester(QMainWindow):
         it describe borders that are no longer asked for."""
         if self.borders is None and self.bar is None:
             return
+        if self.borders is not None:
+            self._kept_bridges = list(self.borders.bridges)
         self.borders = None
+        self._bridge_points = []
         self._lobe_undo.clear()
         self._lobe_redo.clear()
         self._invalidate_bar()
@@ -1970,13 +2025,23 @@ class TerrainEditorTester(QMainWindow):
         self.btn_pick_pieces.setEnabled(splittable)
         if not self.splits_editable() and self.btn_pick_pieces.isChecked():
             self.btn_pick_pieces.setChecked(False)
+        bridgeable = self.borders is not None and not busy
+        self.btn_draw_bridge.setEnabled(bridgeable)
+        if self.borders is None and self.btn_draw_bridge.isChecked():
+            self.btn_draw_bridge.setChecked(False)
+        if self._selected_bridge is not None and (
+                self.borders is None
+                or self._selected_bridge >= len(self.borders.bridges)):
+            self._selected_bridge = None
+        self.btn_remove_bridge.setEnabled(
+            bridgeable and self._selected_bridge is not None)
         self.lbl_pieces.setText(self._pieces_text())
         self._refresh_group_combo()
         groupable = self.borders is not None and not busy
         self.btn_group.setEnabled(groupable and len(self._ungrouped()) >= 2)
         self.btn_ungroup.setEnabled(groupable
                                     and self.group_combo.count() > 0)
-        editable = editable or splittable
+        editable = editable or splittable or bridgeable
         self.btn_lobe_undo.setEnabled(editable and bool(self._lobe_undo))
         if hasattr(self, "sel_angle_spin"):
             self._sync_selected()
@@ -2375,6 +2440,7 @@ class TerrainEditorTester(QMainWindow):
         # One tool on the map at a time.
         self.btn_edit_lobes.setChecked(False)
         self.btn_edit_splits.setChecked(False)
+        self.btn_draw_bridge.setChecked(False)
         mode = str(self.mpl_toolbar.mode)
         if "pan" in mode:
             self.mpl_toolbar.pan()
@@ -2424,6 +2490,7 @@ class TerrainEditorTester(QMainWindow):
             # connector, never both.
             self.btn_edit_lobes.setChecked(False)
             self.btn_pick_pieces.setChecked(False)
+            self.btn_draw_bridge.setChecked(False)
             mode = str(self.mpl_toolbar.mode)
             if "pan" in mode:
                 self.mpl_toolbar.pan()
@@ -2452,7 +2519,8 @@ class TerrainEditorTester(QMainWindow):
         if index is not None:
             self.select_split(index)
             return
-        if self.borders.border.distance(Point(x, y)) > self._pick_distance():
+        if self.borders.corridor().distance(Point(x, y)) \
+                > self._pick_distance():
             self.status.setText("Click on the corridor to split the bar "
                                 "there.")
             return
@@ -2503,6 +2571,140 @@ class TerrainEditorTester(QMainWindow):
         self.borders.lobes_edited = True
         # The connectors stay; set again so the bar, report and map follow.
         self._set_lobes(self.borders.lobes, message)
+
+    # -- stage 2: bridges drawn by hand ---------------------------------------
+    def _drawing_bridges(self) -> bool:
+        return (self.btn_draw_bridge.isChecked() and self._showing_borders()
+                and self._thread is None and self.borders is not None)
+
+    def _on_bridges_toggled(self, on: bool) -> None:
+        self._bridge_points = []
+        if on:
+            # One tool on the map at a time.
+            self.btn_edit_lobes.setChecked(False)
+            self.btn_edit_splits.setChecked(False)
+            self.btn_pick_pieces.setChecked(False)
+            mode = str(self.mpl_toolbar.mode)
+            if "pan" in mode:
+                self.mpl_toolbar.pan()
+            elif "zoom" in mode:
+                self.mpl_toolbar.zoom()
+            self.status.setText(
+                "Drawing a bridge: click points from one coast across the "
+                "water to the other, then double-click or press Enter. Click "
+                "a bridge to select it, then Remove.")
+        else:
+            self._selected_bridge = None
+            self._update_border_controls()
+        if self._showing_borders() and self.borders is not None:
+            self._draw_lobes()
+
+    def bridge_near(self, x: float, y: float) -> int | None:
+        """The index of the bridge under (x, y), nearest first."""
+        if self.borders is None or not self.borders.bridges:
+            return None
+        point = Point(x, y)
+        dist, index = min(
+            ((shape if shape is not None else bridge.line).distance(point), i)
+            for i, (bridge, shape) in enumerate(zip(
+                self.borders.bridges, self.borders.bridge_shapes())))
+        return index if dist <= self._pick_distance() else None
+
+    def click_bridges(self, x: float, y: float, finish: bool = False) -> None:
+        """A click with Draw Bridge on: the first selects the bridge under
+        it, if there is one; otherwise each click adds a point to the bridge
+        being drawn, and ``finish`` (a double-click) lays it down."""
+        if not self._bridge_points and not finish:
+            index = self.bridge_near(x, y)
+            if index is not None:
+                self.select_bridge(index)
+                return
+        if not self._bridge_points or self._bridge_points[-1] != (x, y):
+            self._bridge_points.append((x, y))
+        if self._selected_bridge is not None:
+            self._selected_bridge = None
+            self._update_border_controls()
+        if finish:
+            self.finish_bridge()
+            return
+        self.status.setText(
+            f"Bridge: {len(self._bridge_points)} point(s). Double-click or "
+            "press Enter to finish it on the far coast; Esc lets it go.")
+        self._draw_lobes()
+
+    def finish_bridge(self) -> bool:
+        """Lay down the bridge drawn so far."""
+        points, self._bridge_points = self._bridge_points, []
+        if len(points) < 2:
+            self.status.setText("A bridge needs two points or more: one on "
+                                "each coast.")
+            self._draw_lobes()
+            return False
+        return self.add_bridge(points)
+
+    def cancel_bridge(self) -> None:
+        self._bridge_points = []
+        self.status.setText("Bridge let go.")
+        self._draw_lobes()
+
+    def add_bridge(self, points) -> bool:
+        """Lay a bridge along ``points`` (a list of (x, y)), the corridor's
+        width, as one undoable step -- or say why it cannot go there."""
+        line = LineString(points)
+        width = self.borders.settings.width_mm
+        shape, why = bridge_shape(self.borders, line, width)
+        if shape is None:
+            self.status.setText(f"No bridge added: {why}")
+            if self._showing_borders():
+                self._draw_lobes()
+            return False
+        self._commit_bridges(self.borders.bridges + [Bridge(line, width)],
+                             "Added a bridge.",
+                             selected=len(self.borders.bridges))
+        d = self.borders
+        if any(bare and piece.intersection(shape).area > 0.5 * shape.area
+               for piece, bare in zip(d.pieces(), d.bare_flags())):
+            self.status.setText(
+                "Added a bridge. Nothing holds it yet, so it is not built: "
+                "put the provinces it joins in a print group (Group …).")
+        return True
+
+    def remove_bridge(self) -> None:
+        index = self._selected_bridge
+        if index is None or self.borders is None:
+            return
+        bridges = list(self.borders.bridges)
+        del bridges[index]
+        self._commit_bridges(bridges, "Removed a bridge.", selected=None)
+
+    def select_bridge(self, index: int | None) -> None:
+        if self.borders is None or index is None \
+                or not 0 <= index < len(self.borders.bridges):
+            index = None
+        self._selected_bridge = index
+        self._update_border_controls()
+        if self._showing_borders():
+            self._draw_lobes()
+
+    def _commit_bridges(self, bridges: list, message: str,
+                        selected=_KEEP) -> None:
+        """Make ``bridges`` the bar's bridges, as one undoable step."""
+        self._lobe_undo.append(self._snapshot())
+        self._lobe_redo.clear()
+        self.borders.bridges = list(bridges)
+        if selected is not _KEEP:
+            self._selected_bridge = selected
+        self.borders.lobes_edited = True
+        self._set_lobes(self.borders.lobes, message)
+
+    def _bridges_text(self) -> str:
+        """``, N bridge(s)``, and how many no longer join anything."""
+        d = self.borders
+        if not d.bridges:
+            return ""
+        dead = sum(shape is None for shape in d.bridge_shapes())
+        return (f", {len(d.bridges)} bridge(s)"
+                + (f", {dead} joining nothing" if dead else ""))
 
     def _pieces_text(self) -> str:
         """How many pieces the bar prints in, and how many will not fit."""
@@ -2614,6 +2816,7 @@ class TerrainEditorTester(QMainWindow):
         if on:
             self.btn_edit_splits.setChecked(False)
             self.btn_pick_pieces.setChecked(False)
+            self.btn_draw_bridge.setChecked(False)
         if not on:
             if self._selected is not None:
                 self.select_connector(None)
@@ -2653,7 +2856,7 @@ class TerrainEditorTester(QMainWindow):
             return
         p = self.borders.settings.connector_params()
         reach = p.reach_mm * p.mpm + self._pick_distance()
-        if self.borders.border.distance(Point(x, y)) > reach:
+        if self.borders.corridor().distance(Point(x, y)) > reach:
             self.status.setText("Click beside the corridor to add a "
                                 "connector there.")
             return
@@ -2828,6 +3031,14 @@ class TerrainEditorTester(QMainWindow):
         if self._editing_splits() and event.key == "escape":
             self.select_split(None)
             return
+        if self._drawing_bridges() and event.key in ("escape", "enter"):
+            if event.key == "enter":
+                self.finish_bridge()
+            elif self._bridge_points:
+                self.cancel_bridge()
+            else:
+                self.select_bridge(None)
+            return
         if not self._editing() or self._selected is None:
             return
         key = event.key
@@ -2876,18 +3087,22 @@ class TerrainEditorTester(QMainWindow):
     def _snapshot(self):
         return (self.borders.lobes, self.borders.settings,
                 list(self.borders.splits), list(self.borders.removed),
-                list(self.borders.groups))
+                list(self.borders.groups), list(self.borders.bridges))
 
     def _restore(self, snapshot, message: str) -> None:
-        lobes, settings, splits, removed, groups = snapshot
+        lobes, settings, splits, removed, groups, bridges = snapshot
         edited = self.borders.lobes_edited
         self.borders.settings = settings
         self.borders.splits = list(splits)
         self.borders.removed = list(removed)
         self.borders.groups = list(groups)
+        self.borders.bridges = list(bridges)
         if self._selected_split is not None \
                 and self._selected_split >= len(splits):
             self._selected_split = None
+        if self._selected_bridge is not None \
+                and self._selected_bridge >= len(bridges):
+            self._selected_bridge = None
         for spin, value in zip(self._shape_spins(),
                                (getattr(settings, f) for f in SHAPE_FIELDS)):
             spin.blockSignals(True)
@@ -2954,6 +3169,7 @@ class TerrainEditorTester(QMainWindow):
             return
         self.canvas.setFocus()
         self._press = (event.x, event.y)
+        self._double = bool(getattr(event, "dblclick", False))
         if self._editing():
             if self._selected is not None and Point(
                     self._handle_at(self._selected)).distance(
@@ -3006,7 +3222,7 @@ class TerrainEditorTester(QMainWindow):
             x, y = event.xdata, event.ydata
         lobe, _ = place_connector(self.borders, x, y, ignore=self._drag,
                                   angle_deg=angle, scale=scale)
-        shape = lobe or lobe_at(self.borders.border, x, y,
+        shape = lobe or lobe_at(self.borders.corridor(), x, y,
                                 self.borders.settings.connector_params(),
                                 angle, scale)
         if self._drag_artist is not None:
@@ -3032,6 +3248,12 @@ class TerrainEditorTester(QMainWindow):
                 and event.xdata is not None and event.inaxes is self.ax
                 and self._editing_splits()):
             self.click_splits(event.xdata, event.ydata)
+            return
+        if (press is not None and not moved and event.button == 1
+                and event.xdata is not None and event.inaxes is self.ax
+                and self._drawing_bridges()):
+            self.click_bridges(event.xdata, event.ydata,
+                               finish=getattr(self, "_double", False))
             return
         if (press is not None and not moved and event.button == 1
                 and event.xdata is not None and event.inaxes is self.ax
@@ -3745,6 +3967,30 @@ class TerrainEditorTester(QMainWindow):
         """
         d, ax = self.borders, self.ax
         drawn = []
+        # The bridges, slate like the corridor they join; one that no longer
+        # joins anything dashed red along the line drawn.
+        for i, (bridge, shape) in enumerate(zip(d.bridges,
+                                                d.bridge_shapes())):
+            picked = i == self._selected_bridge
+            if shape is None:
+                xs, ys = bridge.line.xy
+                drawn += ax.plot(xs, ys, linewidth=1.6, linestyle="--",
+                                 zorder=9, color=PICKED_COLOUR if picked
+                                 else REFUSED_COLOUR,
+                                 scalex=False, scaley=False)
+                continue
+            for patch in self._fill(ax, shape, CORRIDOR_COLOUR, alpha=0.85,
+                                    edge=PICKED_COLOUR if picked else None,
+                                    extent=False):
+                patch.set_zorder(1.1)
+                if picked:
+                    patch.set_linewidth(2.0)
+                drawn.append(patch)
+        if self._bridge_points:
+            xs, ys = zip(*self._bridge_points)
+            drawn += ax.plot(xs, ys, "o-", linewidth=1.6, markersize=4,
+                             zorder=10, color=DRAG_COLOUR,
+                             scalex=False, scaley=False)
         if d.lobes:
             # One artist for the lot: a connector is a plain quadrilateral,
             # and 240 patches added one by one were most of an edit's cost.

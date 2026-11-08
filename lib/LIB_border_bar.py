@@ -74,13 +74,14 @@ def split_at(definition, x: float, y: float):
     both edges, so it divides the corridor cleanly.
     """
     d = definition
-    if d.border is None:
+    bar = d.corridor()
+    if bar is None:
         return None, "There is no corridor to split."
     p = d.settings.connector_params()
     point = Point(x, y)
-    part = min(_polys(d.border), key=point.distance)
+    part = min(_polys(bar), key=point.distance)
     ring = min([part.exterior, *part.interiors], key=point.distance)
-    frame = _edge_frame(ring, ring.project(point), d.border, p.mpm)
+    frame = _edge_frame(ring, ring.project(point), bar, p.mpm)
     if frame is None:
         return None, "No clean cut across the corridor here."
     at, _, (nx, ny) = frame
@@ -259,15 +260,16 @@ def build_bar(definition: BorderDefinition, bed_mm=None,
     built apart, into ``groups``: with no connectors, and reaching
     ``overlap_mm`` under the members beside it (see :data:`GROUP_OVERLAP_MM`).
     """
-    if definition.border is None:
+    bar = definition.corridor()
+    if bar is None:
         raise ValueError("No corridor to print: the targets share no border "
                          "and touch no surrounding region.")
     params = definition.settings.connector_params()
     lobes = definition.lobes
-    # Print-mm (0, 0) at the bottom-left of the corridor and lobes together,
-    # for every piece: they stay where they lie relative to each other.
-    bottom = _safe_union([definition.border] + list(lobes)) if lobes \
-        else definition.border
+    # Print-mm (0, 0) at the bottom-left of the bar -- bridges and all --
+    # and lobes together, for every piece: they stay where they lie
+    # relative to each other.
+    bottom = _safe_union([bar] + list(lobes)) if lobes else bar
     origin = tuple(bottom.bounds[:2])
     big = set(definition.too_big(bed_mm, margin_mm))
     pieces, flags, names, fused = [], [], [], {}
@@ -334,7 +336,7 @@ def build_draped_bar(definition: BorderDefinition, raster, warp, terrain,
                      warp_path,
                      overlap_mm: float = GROUP_OVERLAP_MM) -> BarResult:
     """:func:`build_bar` with its top draped over ``raster``."""
-    over = definition.border
+    over = definition.corridor()
     if definition.groups:
         # A fused piece reaches past the corridor, under its members.
         reach = 2 * overlap_mm * definition.settings.mpm

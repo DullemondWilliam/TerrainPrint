@@ -201,7 +201,7 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
     report = PrintAllReport()
     names = list(provinces)
     make_bar = bool(bar and definition is not None
-                    and definition.border is not None)
+                    and definition.corridor() is not None)
     groups = list(definition.groups) if definition is not None else []
     grouped = {m: g.name for g in groups for m in g.members}
     solids = {}                          # member -> GroupPart, for its group
