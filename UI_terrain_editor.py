@@ -281,7 +281,8 @@ saved with the borders (``print_groups.json``).
 
 *An island is bridged by hand.*  **Draw Bridge** (W) under Bridges lays a
 strip of bar across the water: click points from one coast to the other and
-double-click (or press Enter) to finish; Esc lets it go.  The strip is the
+double-click the last one (or click it again, or press Enter) to finish; Esc
+lets it go.  The strip is the
 corridor's width, cut back to the coasts (``LIB_border_plan.bridge_shape``),
 and joins the bar as any other stretch of it: it can be split, and in a print
 group it is fused in (how PEI prints with New Brunswick and Nova Scotia).
@@ -1028,8 +1029,8 @@ class TerrainEditorTester(QMainWindow):
         self.btn_draw_bridge.setToolTip(
             "Draw a strip of bar across water, to hold an island to the rest "
             "-- PEI to New Brunswick or Nova Scotia. With this on, click "
-            "points from one coast to the other and double-click (or press "
-            "Enter) to finish; Esc lets it go. It is the corridor's width and "
+            "points from one coast to the other and double-click the last "
+            "one (or press Enter) to finish; Esc lets it go. It is the corridor's width and "
             "stops at the coasts, and joins the bar like any other stretch. "
             "Put the provinces it joins in a print group, or nothing holds "
             "it and it is not built. Click a bridge to select it.")
@@ -2591,8 +2592,8 @@ class TerrainEditorTester(QMainWindow):
                 self.mpl_toolbar.zoom()
             self.status.setText(
                 "Drawing a bridge: click points from one coast across the "
-                "water to the other, then double-click or press Enter. Click "
-                "a bridge to select it, then Remove.")
+                "water to the other, then double-click the last point (or "
+                "press Enter). Click a bridge to select it, then Remove.")
         else:
             self._selected_bridge = None
             self._update_border_controls()
@@ -2613,13 +2614,26 @@ class TerrainEditorTester(QMainWindow):
     def click_bridges(self, x: float, y: float, finish: bool = False) -> None:
         """A click with Draw Bridge on: the first selects the bridge under
         it, if there is one; otherwise each click adds a point to the bridge
-        being drawn, and ``finish`` (a double-click) lays it down."""
-        if not self._bridge_points and not finish:
+        being drawn.  A click back on the last point lays it down, and so
+        does ``finish`` (a double-click) anywhere.
+
+        So double-clicking the last point finishes the bridge whether or not
+        Qt counts the two clicks as a double-click: the first click already
+        lands on it.  The double-click's second half then finds no bridge
+        being drawn and does nothing, rather than starting a new one."""
+        if not self._bridge_points:
+            if finish:
+                return              # the tail of a double-click that finished
             index = self.bridge_near(x, y)
             if index is not None:
                 self.select_bridge(index)
                 return
-        if not self._bridge_points or self._bridge_points[-1] != (x, y):
+        last = self._bridge_points[-1] if self._bridge_points else None
+        on_last = last is not None and Point(last).distance(
+            Point(x, y)) <= self._pick_distance()
+        if on_last and len(self._bridge_points) >= 2:
+            finish = True
+        elif not on_last:
             self._bridge_points.append((x, y))
         if self._selected_bridge is not None:
             self._selected_bridge = None
@@ -2628,8 +2642,9 @@ class TerrainEditorTester(QMainWindow):
             self.finish_bridge()
             return
         self.status.setText(
-            f"Bridge: {len(self._bridge_points)} point(s). Double-click or "
-            "press Enter to finish it on the far coast; Esc lets it go.")
+            f"Bridge: {len(self._bridge_points)} point(s). Double-click the "
+            "last point (or press Enter) to finish it on the far coast; Esc "
+            "lets it go.")
         self._draw_lobes()
 
     def finish_bridge(self) -> bool:

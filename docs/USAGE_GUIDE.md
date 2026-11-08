@@ -293,8 +293,9 @@ fills) and places the **connectors** that lock the bar to them.
 7. **Bridge islands (optional).** An island has no border with anything, so
    nothing holds it to the rest of the print. Under **Bridges**, turn on
    **Draw Bridge** (W). Click a point on the island, click across the water
-   (add more points to go round a headland), and double-click on the other
-   coast, or press Enter. Esc lets a half-drawn bridge go.
+   (add more points to go round a headland), and click on the other coast.
+   Then double-click that last point (clicking it once more is enough), or
+   press Enter. Esc lets a half-drawn bridge go.
    - The bridge is the corridor's width and stops at both coasts. It becomes
      a piece of the bar like any other: you can split it, and the map draws
      it slate.

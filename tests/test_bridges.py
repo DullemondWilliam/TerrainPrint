@@ -218,6 +218,51 @@ class TestDrawing:
         assert window.status.text().startswith("Added a bridge.")
         assert "Nothing holds it" not in window.status.text()
 
+    def test_a_click_back_on_the_last_point_finishes(self, window):
+        window.click_bridges(*ACROSS[0])
+        window.click_bridges(*ACROSS[0])            # one point: not a bridge
+        assert window._bridge_points == [ACROSS[0]]
+        window.click_bridges(*ACROSS[1])
+        window.click_bridges(ACROSS[1][0] + 1.0, ACROSS[1][1])
+        (bridge,) = window.borders.bridges
+        assert list(bridge.line.coords) == list(ACROSS)
+        assert window._bridge_points == []
+
+    def test_the_tail_of_that_double_click_starts_nothing(self, window):
+        for point in (ACROSS[0], ACROSS[1], ACROSS[1]):
+            window.click_bridges(*point)
+        window.click_bridges(*ACROSS[1], finish=True)
+        assert window._bridge_points == []
+        assert window.status.text().startswith("Added a bridge.")
+
+    def test_double_clicking_the_last_point_on_the_map(self, window, qtbot):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        window.resize(1800, 1100)
+        window.show()
+        qtbot.waitExposed(window)
+        window.ax.set_xlim(X + S - 60_000, X + S + 110_000)
+        window.ax.set_ylim(Y, Y + 140_000)
+        window.canvas.draw()
+
+        def at(x, y):
+            px, py = window.ax.transData.transform((x, y))
+            ratio = window.canvas.devicePixelRatioF()
+            return QPoint(round(px / ratio),
+                          round(window.canvas.height() - py / ratio))
+
+        QTest.mouseClick(window.canvas, Qt.LeftButton, pos=at(*ACROSS[0]))
+        QTest.mouseClick(window.canvas, Qt.LeftButton, pos=at(*ACROSS[1]))
+        assert len(window._bridge_points) == 2 and not window.borders.bridges
+        last = at(*ACROSS[1])                     # double-click it
+        QTest.mouseClick(window.canvas, Qt.LeftButton, pos=last)
+        QTest.mouseDClick(window.canvas, Qt.LeftButton, pos=last)
+        QTest.mouseRelease(window.canvas, Qt.LeftButton, pos=last)
+        (bridge,) = window.borders.bridges
+        assert len(bridge.line.coords) == 2
+        assert window._bridge_points == []
+        assert window.status.text().startswith("Added a bridge.")
+
     def test_enter_finishes_and_esc_lets_go(self, window):
         window.click_bridges(*ACROSS[0])
         window._on_key(SimpleNamespace(key="escape"))
