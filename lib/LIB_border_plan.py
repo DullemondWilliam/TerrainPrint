@@ -58,6 +58,53 @@ BORDER_SETTINGS_NAME = "borders_settings.json"
 SPLITS_NAME = "splits.geojson"
 #: Where the pieces taken out of the bar are saved, as a point in each.
 REMOVED_NAME = "removed_pieces.geojson"
+#: Where the print groups are saved beside a Borders folder.
+GROUPS_NAME = "print_groups.json"
+
+
+@dataclass(frozen=True)
+class PrintGroup:
+    """
+    Provinces printed together as one multi-colour model.
+
+    Each member is a part of its own, on its own filament, where it lies on
+    the map; every piece of the bar that runs only along members (and
+    regions not printed) is fused in with them as one more part, with no
+    connectors -- the parts touch, so they print as one. A piece that runs
+    along a member and a province outside the group stays a loose piece
+    with dovetails, as every piece is without groups.
+    """
+    name: str
+    members: tuple                 #: target names, in filament order
+
+
+def check_groups(groups, targets) -> list:
+    """``groups`` as :class:`PrintGroup`\\ s, or ValueError saying what is
+    wrong: each needs a name no other has (as a file name), two members or
+    more, every one a province printed, and none in two groups."""
+    out, names, taken = [], set(), {}
+    for group in groups:
+        group = PrintGroup(str(group.name).strip(), tuple(group.members))
+        if not group.name:
+            raise ValueError("A print group needs a name.")
+        key = _safe_name(group.name).lower()
+        if key in names:
+            raise ValueError(f"There is already a print group called "
+                             f"{group.name}.")
+        if len(set(group.members)) < 2:
+            raise ValueError(f"{group.name}: a print group needs two "
+                             "provinces or more.")
+        unknown = [m for m in group.members if m not in targets]
+        if unknown:
+            raise ValueError(f"{group.name}: not a province printed -- "
+                             f"{', '.join(unknown)}.")
+        for member in group.members:
+            if member in taken:
+                raise ValueError(f"{member} is already in {taken[member]}.")
+            taken[member] = group.name
+        names.add(key)
+        out.append(PrintGroup(group.name, tuple(dict.fromkeys(group.members))))
+    return out
 
 
 def _vertex_count(geom) -> int:
@@ -232,8 +279,18 @@ class BorderDefinition:
     #: a point rather than the piece, so a removal survives the splits
     #: changing -- the piece the point falls in is the one left out.
     removed: list = field(default_factory=list)
+    #: Provinces printed together, each group one multi-colour model
+    #: (:class:`PrintGroup`): the bar pieces only they lie along are fused
+    #: in with them rather than printed loose.
+    groups: list = field(default_factory=list)
     _pieces: list = field(default=None, repr=False, compare=False,
                           init=False)
+    #: piece_provinces() and straddle_flags(), with what they were worked
+    #: out for.
+    _along: tuple = field(default=None, repr=False, compare=False,
+                          init=False)
+    _straddle: tuple = field(default=None, repr=False, compare=False,
+                             init=False)
     _pieces_key: tuple = field(default=None, repr=False, compare=False,
                                init=False)
     #: piece_lobes() and too_big(), with what they were worked out for:
@@ -403,15 +460,123 @@ class BorderDefinition:
                     break
         return flags
 
+    def piece_provinces(self) -> list:
+        """For each piece, the printed provinces it runs along, as a
+        frozenset of names.
+
+        A province counts where its outline runs within half a millimetre
+        of the piece, except within a corridor's width of a split across
+        it: a split at a tripoint leaves the piece's end kissing the third
+        province, and a kiss holds nothing. Kept until the pieces or the
+        provinces change.
+        """
+        pieces = self.pieces()
+        key = (self._pieces_key, tuple(id(g) for g in self.targets.values()))
+        if self._along is not None and self._along[0] == key:
+            return list(self._along[1])
+        mpm = self.settings.mpm
+        width = self.settings.width_mm * mpm
+        out = []
+        for piece in pieces:
+            zone = piece.buffer(0.5 * mpm)
+            ends = [cut.buffer(width) for cut in self.splits
+                    if cut.distance(piece) < width]
+            if ends:
+                zone = zone.difference(unary_union(ends))
+            out.append(frozenset(
+                name for name, geom in self.targets.items()
+                if geom is not None and zone.intersects(geom)
+                and geom.boundary.intersection(zone).length > 0.25 * mpm))
+        self._along = (key, out)
+        return list(out)
+
+    def group_flags(self) -> list:
+        """For each piece, the index in :attr:`groups` of the group it is
+        fused into -- every printed province it runs along is a member of
+        that group -- or None for a loose piece."""
+        if not self.groups:
+            return [None for _ in self.pieces()]
+        members = [set(g.members) for g in self.groups]
+        out = []
+        for names in self.piece_provinces():
+            out.append(next((i for i, m in enumerate(members)
+                             if names and names <= m), None))
+        return out
+
+    def group_seam(self, index: int):
+        """The border line between the members of group ``index`` -- where
+        two of them meet -- or None where none do."""
+        group = self.groups[index]
+        outlines = [self.simplified[m] for m in group.members
+                    if self.simplified.get(m) is not None]
+        return shared_borderlines(outlines) if len(outlines) > 1 else None
+
+    def straddle_flags(self) -> list:
+        """For each piece, whether it is loose yet holds a stretch of seam
+        between two members of a group: that stretch keeps its dovetails,
+        not fused in, until a split parts it from the piece's stretch along
+        a province outside the group. A stub shorter than two corridor
+        widths -- what a split at the junction leaves -- does not count.
+        Removed pieces never straddle."""
+        flags = [False for _ in self.pieces()]
+        if not self.groups:
+            return flags
+        key = (self._pieces_key, tuple(self.groups), tuple(self.removed),
+               tuple(id(g) for g in self.simplified.values()))
+        if self._straddle is not None and self._straddle[0] == key:
+            return list(self._straddle[1])
+        stub = 2 * self.settings.width_mm * self.settings.mpm
+        seams = [self.group_seam(i) for i in range(len(self.groups))]
+        for i, (piece, group, gone) in enumerate(zip(
+                self.pieces(), self.group_flags(), self.removed_flags())):
+            if group is not None or gone:
+                continue
+            flags[i] = any(seam is not None and not seam.is_empty
+                           and piece.intersection(seam).length > stub
+                           for seam in seams)
+        self._straddle = (key, flags)
+        return list(flags)
+
+    def group_pieces(self, index: int) -> list:
+        """Indices of the pieces fused into group ``index``, removed ones
+        left out."""
+        return [i for i, (g, gone) in enumerate(zip(self.group_flags(),
+                                                    self.removed_flags()))
+                if g == index and not gone]
+
+    def group_too_big(self, bed_mm=None, margin_mm=None) -> list:
+        """Indices of the groups that will not fit the bed at any turn:
+        the members and the pieces fused into them, all as one."""
+        bed = self.settings.bed_mm if bed_mm is None else bed_mm
+        margin = self.settings.bed_margin_mm if margin_mm is None \
+            else margin_mm
+        usable = (bed - 2 * margin) * self.settings.mpm
+        pieces = self.pieces()
+        big = []
+        for i, group in enumerate(self.groups):
+            shapes = [self.targets[m] for m in group.members
+                      if self.targets.get(m) is not None]
+            shapes += [pieces[j] for j in self.group_pieces(i)]
+            if shapes and bed_turn(_safe_union(shapes), usable) is None:
+                big.append(i)
+        return big
+
+    def group_of(self, name) -> int | None:
+        """The index of the group province ``name`` is in, or None."""
+        return next((i for i, g in enumerate(self.groups)
+                     if name in g.members), None)
+
     def bare_flags(self) -> list:
         """For each piece, whether it is still in the bar yet carries no
         connector: nothing would hold it to a province, so it is not built.
-        With connectors turned off no piece is bare -- none has any."""
+        With connectors turned off no piece is bare -- none has any -- and
+        a piece fused into a print group never is: it is held by fusing."""
         out = self.removed_flags()
         if not self.settings.connectors:
             return [False for _ in out]
-        return [not lobes and not gone
-                for lobes, gone in zip(self.piece_lobes(), out)]
+        return [not lobes and not gone and group is None
+                for lobes, gone, group in zip(self.piece_lobes(), out,
+                                              self.group_flags())]
 
     def built_flags(self) -> list:
         """For each piece, whether it is built: neither taken out by the
@@ -420,14 +585,17 @@ class BorderDefinition:
                 in zip(self.removed_flags(), self.bare_flags())]
 
     def kept_lobes(self) -> list:
-        """The connectors on pieces still in the bar: a removed piece takes
-        its connectors with it -- from the bar, and from the pockets cut for
-        them -- so no province is left with a pocket nothing fills."""
-        if not self.removed:
+        """The connectors on loose pieces still in the bar: a removed piece
+        takes its connectors with it -- from the bar, and from the pockets
+        cut for them -- so no province is left with a pocket nothing fills.
+        So does a piece fused into a print group, which needs none."""
+        if not self.removed and not self.groups:
             return list(self.lobes)
         gone = {id(lobe)
-                for lobes, out in zip(self.piece_lobes(), self.removed_flags())
-                if out for lobe in lobes}
+                for lobes, out, group in zip(self.piece_lobes(),
+                                             self.removed_flags(),
+                                             self.group_flags())
+                if out or group is not None for lobe in lobes}
         return [lobe for lobe in self.lobes if id(lobe) not in gone]
 
     def too_big(self, bed_mm=None, margin_mm=None) -> list:
@@ -435,14 +603,16 @@ class BorderDefinition:
         slicer turns a part to fit, diagonally if it must, so each piece is
         tried at every angle (:func:`bed_turn`), connectors included.  A
         piece taken out of the bar, or bare of connectors, is never too big:
-        it is not printed."""
+        it is not printed. Nor is one fused into a print group, which is
+        printed with its group (:meth:`group_too_big`)."""
         bed = self.settings.bed_mm if bed_mm is None else bed_mm
         margin = self.settings.bed_margin_mm if margin_mm is None \
             else margin_mm
         usable = (bed - 2 * margin) * self.settings.mpm
         pieces, held = self.pieces(), self.piece_lobes()
         key = (self._pieces_key, tuple(map(id, self.lobes)), usable)
-        built = self.built_flags()
+        built = [b and g is None
+                 for b, g in zip(self.built_flags(), self.group_flags())]
         if self._big is not None and self._big[0] == key:
             return [i for i in self._big[1] if built[i]]
         big = []
@@ -710,7 +880,21 @@ def read_borders(folder: Path, settings: "BorderSettings | None" = None):
     removed = folder / REMOVED_NAME
     if removed.exists():
         result.removed = list(read(removed).geometry)
+    result.groups = _read_groups(folder / GROUPS_NAME, result.targets)
     return result
+
+
+def _read_groups(path: Path, targets: dict) -> list:
+    """The print groups saved at ``path``, keeping only the members still
+    printed and the groups left with two or more."""
+    if not path.exists():
+        return []
+    kept = []
+    for entry in json.loads(path.read_text(encoding="utf-8")):
+        members = tuple(m for m in entry.get("members", []) if m in targets)
+        if len(members) >= 2:
+            kept.append(PrintGroup(str(entry.get("name", "")), members))
+    return check_groups(kept, targets)
 
 
 def _resolve_overlaps(simplified: dict, names: list, originals: dict) -> float:
@@ -813,6 +997,14 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
         written.append(splits)
     elif splits.exists():
         splits.unlink()          # stale splits would cut the wrong bar
+    groups = folder / GROUPS_NAME
+    if d.groups:
+        groups.write_text(json.dumps(
+            [{"name": g.name, "members": list(g.members)} for g in d.groups],
+            indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        written.append(groups)
+    elif groups.exists():
+        groups.unlink()
     # The settings the connectors were shaped by, so Load Borders can
     # rebuild them as they were -- a connector's turn and size are read off
     # its outline against these.

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 import trimesh
 from shapely.affinity import affine_transform
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
 from lib.LIB_border_connectors import (MIN_PART_AREA_MM2, _edge_frame,
@@ -37,6 +37,20 @@ from lib.LIB_terrain_stl import (TerrainParams, simplify_solid,
 #: edge nearest the click.  One that has not come out the other side within
 #: this many corridor widths is running *along* the corridor, not across it.
 SPLIT_REACH_WIDTHS = 3.0
+#: How far a piece fused into a print group reaches under the members beside
+#: it, in print-mm. A solid is meshed from pixel centres, so along an edge
+#: that runs with the grid it stops half a pixel short of the corridor; a
+#: slicer gives an overlap of two parts to one of them, so a little overlap
+#: is a seam that cannot open.
+GROUP_OVERLAP_MM = 0.1
+
+
+def group_overlap_mm(pitch_m: float, mpm: float) -> float:
+    """How far a fused piece must reach under members cropped at
+    ``pitch_m`` (ground metres per pixel): past the half pixel a solid stops
+    short by, and never less than :data:`GROUP_OVERLAP_MM`."""
+    return max(GROUP_OVERLAP_MM,
+               0.5 * pitch_m / mpm + GROUP_OVERLAP_MM / 2)
 
 
 def split_at(definition, x: float, y: float):
@@ -179,6 +193,15 @@ class BarResult:
     #: Per solid in ``pieces``: the province with the largest share of its
     #: piece's edge (:func:`piece_province`), or None -- what it is named.
     provinces: list = field(default_factory=list)
+    #: The pieces fused into each print group, by the group's index in
+    #: ``BorderDefinition.groups``: one mesh each, in the bar's frame. Not in
+    #: ``pieces`` -- they are printed with their group, not loose.
+    groups: dict = field(default_factory=dict)
+
+    def all_meshes(self) -> list:
+        """The loose pieces, then each group's fused ones: what ``mesh``
+        is the concatenation of."""
+        return list(self.pieces) + [self.groups[g] for g in sorted(self.groups)]
 
     def file_names(self) -> list:
         """A file name per solid in ``pieces``: ``border_<province>_NN.stl``,
@@ -193,9 +216,23 @@ class BarResult:
         return names
 
 
+def _fused(definition: BorderDefinition, piece, group, overlap_mm: float):
+    """``piece`` reaching ``overlap_mm`` under the members either side of
+    it -- and nowhere else, so it never crowds a loose piece or a province
+    outside the group."""
+    if overlap_mm <= 0:
+        return piece
+    members = _safe_union([definition.targets[m] for m in group.members
+                           if definition.targets.get(m) is not None])
+    reach = piece.buffer(overlap_mm * definition.settings.mpm,
+                         join_style="mitre").intersection(members)
+    return _safe_union([piece, reach]) if not reach.is_empty else piece
+
+
 def build_bar(definition: BorderDefinition, bed_mm=None,
               margin_mm=None, surface=None,
-              simplify_mm: float = 0.0) -> BarResult:
+              simplify_mm: float = 0.0,
+              overlap_mm: float = GROUP_OVERLAP_MM) -> BarResult:
     """
     The border bar (corridor + lobe layer), in the pieces the splits plan.
 
@@ -217,6 +254,10 @@ def build_bar(definition: BorderDefinition, bed_mm=None,
     ``simplify_mm`` simplifies each piece as the solids are
     (:func:`~lib.LIB_terrain_stl.simplify_solid`); a flat bar has little
     to lose.
+
+    A piece fused into a print group (``BorderDefinition.group_flags``) is
+    built apart, into ``groups``: with no connectors, and reaching
+    ``overlap_mm`` under the members beside it (see :data:`GROUP_OVERLAP_MM`).
     """
     if definition.border is None:
         raise ValueError("No corridor to print: the targets share no border "
@@ -229,33 +270,45 @@ def build_bar(definition: BorderDefinition, bed_mm=None,
         else definition.border
     origin = tuple(bottom.bounds[:2])
     big = set(definition.too_big(bed_mm, margin_mm))
-    pieces, flags, names = [], [], []
-    for i, (piece, mine, built) in enumerate(zip(
+    pieces, flags, names, fused = [], [], [], {}
+    for i, (piece, mine, built, group) in enumerate(zip(
             definition.pieces(), definition.piece_lobes(),
-            definition.built_flags())):
+            definition.built_flags(), definition.group_flags())):
         if not built:
             continue                     # taken out, or nothing holds it
+        if group is not None:
+            grown = _fused(definition, piece, definition.groups[group],
+                           overlap_mm)
+            fused.setdefault(group, []).extend(
+                simplify_solid(solid, simplify_mm) for solid in
+                build_border_pieces(grown, [], params, surface,
+                                    origin_m=origin))
+            continue
         solids = [simplify_solid(solid, simplify_mm) for solid in
                   build_border_pieces(piece, mine, params, surface,
                                       origin_m=origin)]
         pieces += solids
         flags += [i in big] * len(solids)
         names += [piece_province(definition, piece)] * len(solids)
-    if not pieces:
+    groups = {g: solids[0] if len(solids) == 1
+              else trimesh.util.concatenate(solids)
+              for g, solids in sorted(fused.items()) if solids}
+    if not pieces and not groups:
         if any(definition.bare_flags()):
             raise ValueError("No piece of the bar left in it carries a "
                              "connector: nothing would hold it.")
         if any(definition.removed_flags()):
             raise ValueError("Every piece of the bar has been removed.")
         raise ValueError("The corridor is too thin to extrude; widen it.")
-    mesh = pieces[0] if len(pieces) == 1 else trimesh.util.concatenate(pieces)
+    every = pieces + [groups[g] for g in sorted(groups)]
+    mesh = every[0] if len(every) == 1 else trimesh.util.concatenate(every)
     kept = definition.kept_lobes()
     result = BarResult(mesh=mesh, pieces=pieces, origin_m=origin,
                        mpm=params.mpm, lobes=len(kept),
                        removed=sum(definition.removed_flags()),
                        bare=sum(definition.bare_flags()),
                        draped=surface is not None, too_big=len(big),
-                       piece_too_big=flags, provinces=names)
+                       piece_too_big=flags, provinces=names, groups=groups)
     result.lobes_cut = _lobes_cut(pieces, kept, origin, params.mpm)
     return result
 
@@ -278,11 +331,18 @@ def bar_surface(raster, corridor, warp: ReprojectParams,
 
 
 def build_draped_bar(definition: BorderDefinition, raster, warp, terrain,
-                     warp_path) -> BarResult:
+                     warp_path,
+                     overlap_mm: float = GROUP_OVERLAP_MM) -> BarResult:
     """:func:`build_bar` with its top draped over ``raster``."""
+    over = definition.border
+    if definition.groups:
+        # A fused piece reaches past the corridor, under its members.
+        reach = 2 * overlap_mm * definition.settings.mpm
+        x0, y0, x1, y1 = over.bounds
+        over = box(x0 - reach, y0 - reach, x1 + reach, y1 + reach)
     return build_bar(definition, surface=bar_surface(
-        raster, definition.border, warp, terrain, warp_path),
-        simplify_mm=terrain.simplify_mm)
+        raster, over, warp, terrain, warp_path),
+        simplify_mm=terrain.simplify_mm, overlap_mm=overlap_mm)
 
 
 def _footprint(mesh):
@@ -307,25 +367,30 @@ def _lobes_cut(pieces, lobes, origin, mpm) -> int:
     return cut
 
 
-def bar_vertex_colours(bar: BarResult, fit_colour, big_colour):
+def bar_vertex_colours(bar: BarResult, fit_colour, big_colour,
+                       group_colour=None):
     """
     Per-vertex RGBA for a built bar: ``fit_colour`` on each piece that fits
-    the bed, ``big_colour`` on each that does not -- or None when every
-    piece fits (draw it in one colour).
+    the bed, ``big_colour`` on each that does not, ``group_colour`` on the
+    pieces fused into print groups -- or None when it would all be
+    ``fit_colour`` (draw it in one colour).
 
-    The bar's mesh is its pieces concatenated in order, so their vertex
-    counts, in order, say which vertices are whose; a mesh that is not that
-    concatenation gets None rather than colours that lie.
+    The bar's mesh is its meshes concatenated in order
+    (:meth:`BarResult.all_meshes`), so their vertex counts, in order, say
+    which vertices are whose; a mesh that is not that concatenation gets
+    None rather than colours that lie.
     """
-    if bar is None or not any(bar.piece_too_big) \
-            or len(bar.piece_too_big) != len(bar.pieces):
+    if bar is None or len(bar.piece_too_big) != len(bar.pieces):
         return None
-    if len(bar.pieces) == 1:
-        counts = [len(bar.mesh.vertices)]
-    else:
-        counts = [len(piece.vertices) for piece in bar.pieces]
+    group_colour = fit_colour if group_colour is None else group_colour
+    colours = [big_colour if big else fit_colour for big in bar.piece_too_big]
+    colours += [group_colour] * len(bar.groups)
+    if all(c is fit_colour for c in colours):
+        return None
+    meshes = bar.all_meshes()
+    counts = ([len(bar.mesh.vertices)] if len(meshes) == 1
+              else [len(m.vertices) for m in meshes])
     if sum(counts) != len(bar.mesh.vertices):
         return None
-    return np.vstack([np.tile(big_colour if big else fit_colour, (n, 1))
-                      for n, big in zip(counts, bar.piece_too_big)]
+    return np.vstack([np.tile(c, (n, 1)) for n, c in zip(counts, colours)]
                      ).astype(np.float32)

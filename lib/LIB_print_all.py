@@ -18,7 +18,11 @@ Files written, into ``out_dir``:
   sidecar each solid carries, so a later tool can recover its metres frame;
 * ``border_<province>_01.stl`` ... -- the bar's pieces, each named for the
   province with the largest share of its edge and numbered within it;
-  removed pieces, and pieces with no connector, left out.
+  removed pieces, and pieces with no connector, left out;
+* ``group_<name>.3mf`` per print group (``LIB_border_plan.PrintGroup``) --
+  its members and the bar pieces fused into it, one multi-colour model
+  (``LIB_print_group``). A member is written there and nowhere else: no
+  ``<province>.stl`` of its own, so nothing is printed twice.
 
 Pure (no Qt): the editor runs it off the UI thread, and tests call it.
 """
@@ -32,10 +36,13 @@ import rasterio
 from rasterio.crs import CRS
 from rasterio.enums import Resampling
 
-from lib.LIB_border_bar import BORDER_STEM, build_bar, build_draped_bar
+from lib.LIB_border_bar import (BORDER_STEM, GROUP_OVERLAP_MM, build_bar,
+                                 build_draped_bar, group_overlap_mm)
 from lib.LIB_border_connectors import ConnectorParams, notch_province
 from lib.LIB_border_plan import EPSG_WORKING, _safe_name
 from lib.LIB_geotiff_clip import clip_geotiff
+from lib.LIB_print_group import (GROUP_STEM, GroupPart, GroupPrint,
+                                 group_file_name, write_group)
 from lib.LIB_project_config import shipped as _shipped
 from lib.LIB_raster_plan import finest_res, needs_warp, plan_run
 from lib.LIB_raster_reproject import ReprojectParams, reproject_geotiff
@@ -110,6 +117,7 @@ class ProvincePrint:
     pockets: int = 0
     bed_fits: bool = False
     error: str = ""
+    group: str = ""                #: the print group it is written into
 
 
 @dataclass
@@ -119,7 +127,10 @@ class PrintAllReport:
     bar_paths: list = field(default_factory=list)   #: border_*.stl written
     bar_too_big: int = 0                            #: pieces over the bed
     bar_res_m: float = 0.0                          #: its top's pitch, draped
+    #: How far the pieces fused into groups reach under their members.
+    group_overlap_mm: float = 0.0
     bar_error: str = ""
+    groups: list = field(default_factory=list)      #: GroupPrint each
     cancelled: bool = False
     seconds: float = 0.0
 
@@ -130,12 +141,14 @@ class PrintAllReport:
     @property
     def written(self) -> list:
         return [p.path for p in self.provinces if p.path is not None] \
-            + list(self.bar_paths)
+            + list(self.bar_paths) \
+            + [g.path for g in self.groups if g.path is not None]
 
 
 def outputs(out_dir, names) -> list:
     """The files ``print_all`` would write over in ``out_dir``: each
-    province's STL and frame, and every ``border_*.stl`` there."""
+    province's STL and frame, and every ``border_*.stl`` and
+    ``group_*.3mf`` there."""
     out_dir = Path(out_dir)
     found = []
     for name in names:
@@ -144,6 +157,7 @@ def outputs(out_dir, names) -> list:
             if path.exists():
                 found.append(path)
     found += sorted(out_dir.glob(f"{BORDER_STEM}_*.stl"))
+    found += sorted(out_dir.glob(f"{GROUP_STEM}_*.3mf"))
     return found
 
 
@@ -153,7 +167,7 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
               resampling: str = "max", cache_mb: int = 0,
               terrain: TerrainParams = None, cut: bool = True,
               pockets: bool = True, bar: bool = True, bar_res_m=None,
-              config=None, progress=None,
+              bambu_settings=None, config=None, progress=None,
               cancelled=None) -> PrintAllReport:
     """
     Write every province's solid and the border bar's pieces to ``out_dir``.
@@ -170,7 +184,10 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
     ``bar_res_m`` is the bar's own -- the pitch its draped top is read at
     (0 for the DEM's own) -- or None for the shipped ``print.border_res_m``.
     ``config`` is the merged configuration each solid's sidecar records
-    (see :func:`build_terrain`).  The other
+    (see :func:`build_terrain`).  ``bambu_settings`` -- a Bambu Studio
+    project's settings (``LIB_threemf.read_project_settings``) -- keep each
+    part of a print group on its own filament; without them its 3MF loads
+    on one.  The other
     settings are the editor's STL tab's.  ``progress(step, total, text)`` is
     told before each step; ``cancelled()`` is asked between them, and a run
     stopped early reports what it had written.
@@ -185,7 +202,10 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
     names = list(provinces)
     make_bar = bool(bar and definition is not None
                     and definition.border is not None)
-    total = len(names) + (1 if make_bar else 0)
+    groups = list(definition.groups) if definition is not None else []
+    grouped = {m: g.name for g in groups for m in g.members}
+    solids = {}                          # member -> GroupPart, for its group
+    total = len(names) + (1 if make_bar else 0) + len(groups)
     tell = progress or (lambda step, total, text: None)
     stop = cancelled or (lambda: False)
 
@@ -193,6 +213,7 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
         raster_crs, native = ds.crs, float(ds.res[0])
     frame = dst if needs_warp(raster_crs, dst) else raster_crs
     used = []
+    pitches = []                         # each member's crop, ground m/px
 
     for step, name in enumerate(names):
         if stop():
@@ -226,19 +247,29 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
             if definition is not None and pockets \
                     and definition.settings.connectors:
                 lobes = definition.province_lobes(name)
+            member = name in grouped
+            done.group = grouped.get(name, "")
             solid = build_terrain(
                 str(crop_path), boundary(frame) if cut else None,
-                str(out_dir / f"{stem}.stl"), terrain, lobes,
+                None if member else str(out_dir / f"{stem}.stl"), terrain,
+                lobes,
                 definition.settings.connector_params() if lobes else None,
                 config)
-            done.path = out_dir / f"{stem}.stl"
+            if member:
+                solids[name] = GroupPart(name, solid.mesh,
+                                         tuple(solid.origin_m))
+            else:
+                done.path = out_dir / f"{stem}.stl"
             done.triangles = solid.triangles
             done.pockets = len(lobes)
             done.bed_fits = solid.bed_fits
             used.append(res)
+            if member:
+                pitches.append(res or native)
         except Exception as exc:          # one province's failure is reported
             done.error = str(exc) or type(exc).__name__
 
+    built_bar = None
     if make_bar and not report.cancelled and not stop():
         tell(len(names), total, "the border bar")
         try:
@@ -249,14 +280,20 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
                 bar_res = (_shipped("print.border_res_m") if bar_res_m is None
                            else bar_res_m) or native
                 report.bar_res_m = bar_res
+                # Past the half pixel the coarsest member stops short by.
+                report.group_overlap_mm = group_overlap_mm(
+                    max(pitches, default=0.0), definition.settings.mpm)
                 result = build_draped_bar(
                     definition, str(raster_path),
                     ReprojectParams(dst_res_m=bar_res,
                                     resampling=Resampling[resampling],
                                     gdal_cache_mb=cache_mb),
-                    terrain, str(work_dir / "border_surface.tif"))
+                    terrain, str(work_dir / "border_surface.tif"),
+                    overlap_mm=report.group_overlap_mm)
             else:
+                report.group_overlap_mm = GROUP_OVERLAP_MM
                 result = build_bar(definition)
+            built_bar = result
             report.bar_too_big = result.too_big
             for piece, name in zip(result.pieces, result.file_names()):
                 path = out_dir / name
@@ -272,9 +309,58 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
     elif report.cancelled or stop():
         report.cancelled = True
 
+    for index, group in enumerate(groups):
+        if report.cancelled or stop():
+            report.cancelled = True
+            break
+        tell(len(names) + (1 if make_bar else 0) + index, total,
+             f"{group.name}: one model")
+        report.groups.append(_write_group(
+            out_dir, definition, index, group, solids, built_bar,
+            bambu_settings))
+    if not report.cancelled:
+        # A group since dissolved must not leave its model lying in the
+        # folder, printed beside its members' own solids.
+        written = {g.path for g in report.groups if g.path is not None}
+        for stale in sorted(out_dir.glob(f"{GROUP_STEM}_*.3mf")):
+            if stale not in written:
+                stale.unlink()
+
     tell(total, total, "done")
     report.seconds = time.perf_counter() - started
     return report
+
+
+def _write_group(out_dir, definition, index, group, solids, bar,
+                 bambu_settings) -> GroupPrint:
+    """Group ``index`` of ``definition`` written into ``out_dir``, from the
+    members' solids and the bar's fused pieces -- or what stopped it."""
+    done = GroupPrint(name=group.name, members=tuple(group.members))
+    missing = [m for m in group.members if m not in solids]
+    if missing:
+        done.error = f"{', '.join(missing)} did not build"
+        return done
+    border = None
+    if bar is not None and index in bar.groups:
+        border = GroupPart("Borders", bar.groups[index], tuple(bar.origin_m))
+    try:
+        written = write_group(
+            out_dir / group_file_name(group.name), group.name,
+            [solids[m] for m in group.members], border,
+            definition.settings.mpm, bed_mm=definition.settings.bed_mm,
+            project_settings=bambu_settings)
+    except Exception as exc:
+        done.error = str(exc) or type(exc).__name__
+        return done
+    written.bed_fits = index not in definition.group_too_big()
+    # Printed in the group, so a solid of its own from an earlier run would
+    # be printed twice.
+    for member in group.members:
+        for suffix in (".stl", ".frame.json"):
+            stale = out_dir / f"{_safe_name(member)}{suffix}"
+            if stale.exists():
+                stale.unlink()
+    return written
 
 
 __all__ = ["BORDER_STEM", "PrintAllReport", "ProvincePrint", "build_terrain",

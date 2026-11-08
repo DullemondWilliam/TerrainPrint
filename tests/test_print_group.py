@@ -1,28 +1,53 @@
 """
 test_print_group.py
 
-A group of provinces as one multi-colour model (LIB_print_group), and the
-Bambu Studio 3MF it is written as (LIB_threemf).
+Print groups: provinces printed together as one multi-colour model -- which
+pieces of the bar are fused in with them (LIB_border_plan), how those are
+built (LIB_border_bar), how Process All writes a group (LIB_print_all,
+LIB_print_group), and the Bambu Studio 3MF it is written as (LIB_threemf).
+
+The map: West and East are a group, touching along a seam; North, printed
+on its own, lies along both; the Isle, in the group, touches nothing; South
+is not printed. A split just below the North corridor parts the seam from
+the frontier with North.
+
+Run with:  ./.venv/Scripts/python.exe -m pytest tests/test_print_group.py -v
 """
 
 import json
 import re
 import zipfile
+from dataclasses import replace
 
 import numpy as np
 import pytest
 import rasterio
 import trimesh
-from rasterio.transform import from_origin
-from shapely.geometry import Polygon, box
+from affine import Affine
+from shapely.affinity import affine_transform
+from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
-from lib.LIB_print_group import (BORDER_PART, OVERLAP_MM, GroupPart, _to_group,
-                                 build_group, group_parts)
+from lib import LIB_border_plan as BP
+from lib.LIB_border_bar import GROUP_OVERLAP_MM, bar_vertex_colours, build_bar
+from lib.LIB_print_all import outputs, print_all
+from lib.LIB_print_group import (BORDER_PART, GroupPart, _to_group,
+                                 group_file_name, write_group)
+from lib.LIB_terrain_stl import TerrainParams
 from lib.LIB_threemf import Part, read_project_settings, write_bambu_3mf
 
-X, Y = 6_000_000, 2_000_000
-SIZE = 200_000
+X, Y, S = 6_000_000, 2_000_000, 200_000
+TARGETS = {"West": box(X - S, Y, X, Y + S), "East": box(X, Y, X + S, Y + S),
+           "North": box(X - S, Y + S, X + S, Y + 2 * S),
+           "Isle": box(X + S + 50_000, Y + 50_000, X + S + 110_000,
+                       Y + 90_000)}
+SURROUNDING = {"South": box(X - S, Y - S, X + S, Y)}
+#: Across the seam, 2.5 mm below the North corridor's edge at 1:8M.
+SPLIT = LineString([(X - 30_000, Y + S - 20_000), (X + 30_000, Y + S - 20_000)])
+GROUP = BP.PrintGroup("Pair", ("West", "East", "Isle"))
+RES = 2000.0
+TERRAIN = TerrainParams(expect_crs=None, z_exaggeration=50.0,
+                        base_height_mm=3.0)
 SETTINGS = {"filament_colour": ["#000000", "#111111", "#222222", "#333333"],
             "printer_settings_id": "Some printer"}
 
@@ -52,6 +77,31 @@ def meshes(path):
 def footprint(mesh):
     down = mesh.face_normals[:, 2] < -0.5
     return unary_union([Polygon(t[:, :2]).buffer(0) for t in mesh.triangles[down]])
+
+
+def to_mm(geom, origin, mpm):
+    return affine_transform(geom, [1 / mpm, 0, 0, 1 / mpm,
+                                   -origin[0] / mpm, -origin[1] / mpm])
+
+
+@pytest.fixture(scope="module")
+def base():
+    return BP.define_borders(TARGETS, SURROUNDING, BP.BorderSettings())
+
+
+@pytest.fixture
+def defined(base):
+    """The borders, split at the junction, with West, East and the Isle a
+    group -- fresh for each test, which may change them."""
+    return replace(base, lobes=list(base.lobes), splits=[SPLIT],
+                   removed=[], groups=BP.check_groups([GROUP], base.targets))
+
+
+def seam_and_frontier(d):
+    """The index of the fused piece and of the loose one."""
+    along = d.piece_provinces()
+    fused = along.index(frozenset({"West", "East"}))
+    return fused, 1 - fused
 
 
 class TestThreeMF:
@@ -117,81 +167,232 @@ class TestThreeMF:
             read_project_settings(project)
 
 
-class TestGroupFrame:
+class TestWriteGroup:
     def test_parts_move_by_their_origins_in_print_mm(self):
         a = GroupPart("a", cube(0), (1000.0, 2000.0))
         b = GroupPart("b", cube(0), (9000.0, 2000.0))
         assert _to_group([a, b], mpm=8000.0) == (1000.0, 2000.0)
         assert b.mesh.bounds[0][0] - a.mesh.bounds[0][0] == pytest.approx(1.0)
 
+    def test_a_filament_per_member_and_the_next_for_the_border(self, tmp_path):
+        done = write_group(tmp_path / "g.3mf", "G",
+                           [GroupPart("a", cube(0), (0.0, 0.0)),
+                            GroupPart("b", cube(0), (80_000.0, 0.0))],
+                           GroupPart("x", cube(0, height=1), (0.0, 0.0)),
+                           8000.0, project_settings=SETTINGS)
+        config = read(done.path, "Metadata/model_settings.config")
+        assert re.findall(r'key="extruder" value="(\d+)"', config)[1:] == \
+            ["1", "2", "3"]
+        assert f'value="{BORDER_PART}"' in config
+        assert done.extent_mm[:2] == pytest.approx((20.0, 10.0))
+        assert done.filaments
 
-@pytest.fixture
-def maps(tmp_path):
-    """East and West touch; the Isle touches nothing; South is not printed."""
-    tiff = tmp_path / "dem.tif"
-    with rasterio.open(tiff, "w", driver="GTiff", width=600, height=600,
+    def test_without_bambu_settings_it_loads_on_one_filament(self, tmp_path):
+        done = write_group(tmp_path / "g.3mf", "G",
+                           [GroupPart("a", cube(0), (0.0, 0.0))], None, 8000.0)
+        assert not done.filaments and not done.border
+        assert "Application" not in read(done.path, "3D/3dmodel.model")
+
+    def test_the_file_is_named_for_the_group(self):
+        assert group_file_name("The Maritimes") == "group_The_Maritimes.3mf"
+
+
+class TestGroupRules:
+    @pytest.mark.parametrize("groups, says", [
+        ([BP.PrintGroup("One", ("West",))], "two provinces or more"),
+        ([BP.PrintGroup("Far", ("West", "Gone"))], "not a province printed"),
+        ([BP.PrintGroup("A", ("West", "East")),
+          BP.PrintGroup("B", ("East", "North"))], "East is already in A"),
+        ([BP.PrintGroup("A", ("West", "East")),
+          BP.PrintGroup("a", ("North", "Isle"))], "already a print group"),
+        ([BP.PrintGroup(" ", ("West", "East"))], "needs a name"),
+    ])
+    def test_a_bad_group_is_refused_with_the_reason(self, groups, says):
+        with pytest.raises(ValueError, match=says):
+            BP.check_groups(groups, TARGETS)
+
+    def test_a_seam_only_members_lie_along_is_fused(self, defined):
+        fused, loose = seam_and_frontier(defined)
+        flags = defined.group_flags()
+        assert flags[fused] == 0 and flags[loose] is None
+        assert not any(defined.straddle_flags())
+
+    def test_unsplit_the_seam_straddles(self, defined):
+        """One piece runs along North too, so nothing is fused -- and the
+        seam that should have been is named."""
+        defined.splits = []
+        assert defined.group_flags() == [None]
+        assert defined.straddle_flags() == [True]
+
+    def test_the_fused_piece_loses_its_connectors(self, defined):
+        fused, loose = seam_and_frontier(defined)
+        held = defined.piece_lobes()
+        assert held[fused] and held[loose]
+        kept = set(map(id, defined.kept_lobes()))
+        assert not any(id(lobe) in kept for lobe in held[fused])
+        assert all(id(lobe) in kept for lobe in held[loose])
+
+    def test_members_keep_the_pockets_of_loose_pieces(self, defined):
+        fused, loose = seam_and_frontier(defined)
+        loose_lobes = set(map(id, defined.piece_lobes()[loose]))
+        pockets = defined.province_lobes("West")
+        assert pockets and all(id(lobe) in loose_lobes for lobe in pockets)
+
+    def test_a_fused_piece_is_never_bare(self, defined):
+        fused, loose = seam_and_frontier(defined)
+        defined.lobes = []
+        bare = defined.bare_flags()
+        assert not bare[fused] and bare[loose]
+
+    def test_a_fused_piece_is_measured_with_its_group(self, defined):
+        fused, _ = seam_and_frontier(defined)
+        assert fused not in defined.too_big(bed_mm=20, margin_mm=0)
+        assert defined.group_too_big(bed_mm=20, margin_mm=0) == [0]
+        assert defined.group_too_big() == []
+
+    def test_groups_survive_saving_and_loading(self, defined, tmp_path):
+        BP.write_borders(defined, tmp_path)
+        loaded = BP.read_borders(tmp_path)
+        assert loaded.groups == [GROUP]
+        assert loaded.group_flags() == defined.group_flags()
+
+    def test_a_member_no_longer_printed_is_dropped_on_loading(self, defined,
+                                                              tmp_path):
+        BP.write_borders(defined, tmp_path)
+        (tmp_path / BP.GROUPS_NAME).write_text(json.dumps(
+            [{"name": "Pair", "members": ["West", "Gone"]},
+             {"name": "Rest", "members": ["East", "Isle", "Gone"]}]),
+            encoding="utf-8")
+        assert BP.read_borders(tmp_path).groups == [
+            BP.PrintGroup("Rest", ("East", "Isle"))]
+
+    def test_no_groups_leaves_no_file(self, defined, tmp_path):
+        BP.write_borders(defined, tmp_path)
+        defined.groups = []
+        BP.write_borders(defined, tmp_path)
+        assert not (tmp_path / BP.GROUPS_NAME).exists()
+
+
+class TestFusedBar:
+    def test_fused_pieces_are_built_apart(self, defined):
+        bar = build_bar(defined)
+        assert list(bar.groups) == [0]
+        assert len(bar.pieces) == 1                       # the loose one
+        assert bar.lobes == len(defined.kept_lobes())
+        assert bar.groups[0].is_watertight
+
+    def test_it_reaches_under_the_members_and_nowhere_else(self, defined):
+        fused, _ = seam_and_frontier(defined)
+        bar = build_bar(defined)
+        mpm = defined.settings.mpm
+        piece = to_mm(defined.pieces()[fused], bar.origin_m, mpm)
+        grown = footprint(bar.groups[0]).difference(piece)
+        assert grown.area > 0
+        assert piece.buffer(GROUP_OVERLAP_MM + 1e-3, join_style="mitre") \
+            .contains(footprint(bar.groups[0]))
+        north = to_mm(defined.targets["North"], bar.origin_m, mpm)
+        assert grown.intersection(north).area < 1e-6
+
+    def test_the_3d_view_colours_fused_pieces_apart(self, defined):
+        bar = build_bar(defined)
+        fit, big, group = (1, 1, 1, 1), (1, 0, 0, 1), (0, 0, 1, 1)
+        colours = bar_vertex_colours(bar, fit, big, group)
+        assert len(colours) == len(bar.mesh.vertices)
+        assert tuple(colours[-1]) == group and tuple(colours[0]) == fit
+        assert bar_vertex_colours(bar, fit, big) is None    # all one colour
+
+
+@pytest.fixture(scope="module")
+def dem(tmp_path_factory):
+    path = tmp_path_factory.mktemp("dem") / "dem.tif"
+    x0, y0 = X - S - 20_000, Y + 2 * S + 20_000
+    cols = int((2 * S + 150_000) / RES)
+    rows = int((3 * S + 40_000) / RES)
+    data = np.tile(np.linspace(50, 900, cols, dtype="float32"), (rows, 1))
+    with rasterio.open(path, "w", driver="GTiff", width=cols, height=rows,
                        count=1, dtype="float32", crs="EPSG:3347",
-                       transform=from_origin(X - 300_000, Y + 600_000,
-                                             1_000, 1_000)) as ds:
-        ds.write(np.full((600, 600), 400.0, dtype="float32"), 1)
-    targets = {"East": box(X, Y, X + SIZE, Y + SIZE),
-               "West": box(X - SIZE, Y, X, Y + SIZE),
-               "Isle": box(X - 100_000, Y + 260_000, X - 40_000, Y + 300_000)}
-    surrounding = {"South": box(X - SIZE, Y - SIZE, X + SIZE, Y)}
-    return tiff, targets, surrounding
+                       nodata=-32767.0, transform=Affine.translation(x0, y0)
+                       * Affine.scale(RES, -RES)) as ds:
+        ds.write(data, 1)
+    return path
 
 
-@pytest.fixture
-def group(maps, tmp_path):
-    tiff, targets, surrounding = maps
-    return build_group(tiff, targets, surrounding, tmp_path / "work",
-                       res_m=1_000)
+@pytest.fixture(scope="module")
+def printed(base, dem, tmp_path_factory):
+    """Process All on the map, into a folder an earlier run left a member's
+    STL and a dissolved group's model in."""
+    d = replace(base, lobes=list(base.lobes), splits=[SPLIT], removed=[],
+                groups=BP.check_groups([GROUP], base.targets))
+    root = tmp_path_factory.mktemp("printed")
+    out = root / "out"
+    out.mkdir()
+    for stale in ("West.stl", "West.frame.json", "group_Old.3mf"):
+        (out / stale).write_text("old", encoding="utf-8")
+    there = outputs(out, d.targets)
+    report = print_all(dem, out, dict(d.targets), root / "work",
+                       definition=d, res_m=RES, terrain=TERRAIN,
+                       bambu_settings=SETTINGS)
+    return d, out, report, there
 
 
-class TestBuildGroup:
-    def test_every_member_and_the_border_is_a_part(self, group):
-        assert [p.name for p in group.parts] == ["East", "West", "Isle", BORDER_PART]
-        assert all(p.mesh.is_watertight for p in group.parts)
+class TestProcessAll:
+    def test_it_asks_before_writing_over_a_group(self, printed):
+        _, out, _, there = printed
+        assert out / "group_Old.3mf" in there
 
-    def test_the_border_reaches_under_the_members_it_runs_between(self, group):
-        """A sliver of overlap, so the seam cannot open; never more."""
-        border = footprint(group.border.mesh)
-        for part in group.provinces:
-            land = footprint(part.mesh)
+    def test_members_go_in_the_group_and_nowhere_else(self, printed):
+        _, out, report, _ = printed
+        assert not report.failed and not report.bar_error
+        assert (out / "group_Pair.3mf").exists()
+        for member in GROUP.members:
+            assert not (out / f"{member}.stl").exists(), member
+        assert not (out / "West.frame.json").exists()
+        assert (out / "North.stl").exists()
+        assert len(report.bar_paths) == 1                 # the loose piece
+
+    def test_a_dissolved_group_leaves_no_model(self, printed):
+        _, out, _, _ = printed
+        assert sorted(p.name for p in out.glob("group_*.3mf")) == \
+            ["group_Pair.3mf"]
+
+    def test_a_part_per_member_and_one_for_the_border(self, printed):
+        _, out, report, _ = printed
+        (group,) = report.groups
+        assert group.members == GROUP.members and group.border
+        assert group.filaments and group.bed_fits and not group.error
+        path = out / "group_Pair.3mf"
+        config = read(path, "Metadata/model_settings.config")
+        assert re.findall(r'<metadata key="name" value="([^"]+)"/>', config) \
+            == ["Pair", "West", "East", "Isle", BORDER_PART]
+        assert all(m.is_watertight for m in meshes(path))
+        assert {p.name: p.group for p in report.provinces} == {
+            "West": "Pair", "East": "Pair", "North": "", "Isle": "Pair"}
+
+    def test_members_are_pocketed_only_for_loose_pieces(self, printed):
+        d, _, report, _ = printed
+        pockets = {p.name: p.pockets for p in report.provinces}
+        assert pockets["West"] == len(d.province_lobes("West")) > 0
+        every = [lobe for lobe in d.lobes if lobe.intersects(d.targets["West"])]
+        assert pockets["West"] < len(every)
+
+    def test_the_members_lie_where_they_do_on_the_map(self, printed):
+        d, _, report, _ = printed
+        west, east = (footprint(p.mesh) for p in report.groups[0].parts[:2])
+        gap = east.bounds[0] - west.bounds[2]            # the seam's corridor
+        assert d.settings.width_mm <= gap <= d.settings.width_mm \
+            + RES / d.settings.mpm + 1e-6
+
+    def test_the_border_reaches_under_the_members_it_runs_between(self,
+                                                                 printed):
+        """Past the half pixel the solid stops short of the corridor by."""
+        _, _, report, _ = printed
+        half_pixel = 0.5 * RES / BP.BorderSettings().mpm
+        assert report.group_overlap_mm > half_pixel
+        west, east, isle, border = (footprint(p.mesh)
+                                    for p in report.groups[0].parts)
+        assert isle.intersection(border).is_empty
+        reach = report.group_overlap_mm - half_pixel
+        for land in (west, east):
             shared = land.intersection(border)
-            if part.name == "Isle":
-                assert shared.is_empty
-                continue
-            reach = shared.area / (land.length / 4)      # one side of a box
-            assert 0 < reach <= OVERLAP_MM
-
-    def test_without_overlap_a_grid_edge_stops_short(self, maps, tmp_path):
-        """Why there is an overlap: half a pixel back from the corridor."""
-        tiff, targets, surrounding = maps
-        flush = build_group(tiff, targets, surrounding, tmp_path / "flush",
-                            res_m=1_000, overlap_mm=0)
-        border = footprint(flush.border.mesh)
-        gap = footprint(flush.provinces[0].mesh).distance(border)
-        assert gap == pytest.approx(500 / flush.mpm, rel=0.01)
-
-    def test_the_members_lie_where_they_do_on_the_map(self, group):
-        east, west = (footprint(p.mesh) for p in group.provinces[:2])
-        gap = east.bounds[0] - west.bounds[2]          # the corridor between
-        pixel = 1_000 / group.mpm
-        assert 2.0 <= gap <= 2.0 + pixel + 1e-6        # borders.width_mm
-        assert group.extent_mm[0] == pytest.approx(2 * SIZE / group.mpm, rel=0.02)
-
-    def test_no_member_is_pocketed(self, group):
-        """Printed together the parts fuse, so nothing has a dovetail."""
-        for part in group.parts:
-            mesh = part.mesh
-            down = mesh.face_normals[:, 2] < -0.5     # a pocket's roof faces down
-            assert np.allclose(mesh.triangles[down][:, :, 2], mesh.bounds[0][2])
-
-    def test_it_writes_a_filament_per_member_and_one_for_the_border(
-            self, group, tmp_path):
-        parts = group_parts(group)
-        assert [p.filament for p in parts] == [1, 2, 3, 4]
-        path = write_bambu_3mf(tmp_path / "g.3mf", parts, "Group",
-                               project_settings=SETTINGS)
-        assert len(meshes(path)) == 4
+            # Along two sides of each box: the seam and the South frontier.
+            assert 0 < shared.area <= 1.01 * reach * land.length / 2

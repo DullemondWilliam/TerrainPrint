@@ -41,6 +41,7 @@
     "stl": "Data/STL"
   },
   "print": {
+    "bambu_project": "",
     "bed_margin_mm": 10.0,
     "bed_mm": 256.0,
     "border_res_m": 1000.0,

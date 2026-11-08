@@ -86,6 +86,12 @@ DEFAULTS = {
         # The DEM pitch the bar's draped top is read at (ground m/px), its
         # own whatever each province was cropped at; 0 is the DEM's native.
         "border_res_m": 1000.0,
+        # A project saved in Bambu Studio, whose printer, process and
+        # filament settings a print group's 3MF borrows: Bambu Studio keeps
+        # each part on its own filament only in a file it takes for its own,
+        # and will not open one without a whole set of its settings. Empty:
+        # the group loads with every part on one filament.
+        "bambu_project": "",
     },
     "terrain": {
         # Vertical exaggeration. At 1:8,000,000 one print-mm is 8 km, so true
