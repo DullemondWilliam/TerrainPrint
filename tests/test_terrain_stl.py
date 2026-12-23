@@ -535,7 +535,9 @@ def _vertical_gap(original, simplified):
     """How far, straight up or down, each of ``original``'s top vertices is
     from ``simplified``'s top surface."""
     from matplotlib.tri import LinearTriInterpolator, Triangulation
-    up = simplified.faces[simplified.face_normals[:, 2] > 1e-6]
+    # Not > 0: manifold3d 4.0's simplify can leave a wall a hair off
+    # vertical, and a wall face projected flat overlaps the top surface.
+    up = simplified.faces[simplified.face_normals[:, 2] > 0.05]
     v = simplified.vertices
     surface = LinearTriInterpolator(Triangulation(v[:, 0], v[:, 1], up),
                                     v[:, 2])
@@ -558,7 +560,9 @@ class TestSimplify:
         assert done.triangles < 0.8 * raw.triangles
         assert done.meshed_triangles == raw.triangles
         assert done.watertight
-        assert done.mesh.bounds == pytest.approx(raw.mesh.bounds, abs=1e-6)
+        # manifold3d 4.0 may move a vertex as it collapses an edge, so the
+        # footprint holds to the tolerance rather than exactly.
+        assert done.mesh.bounds == pytest.approx(raw.mesh.bounds, abs=0.01)
         assert done.volume_mm3 == pytest.approx(raw.volume_mm3, rel=1e-3)
         assert _vertical_gap(raw.mesh, done.mesh).max() <= 0.011
 

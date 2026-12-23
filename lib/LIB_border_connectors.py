@@ -28,6 +28,7 @@ import manifold3d as m3d
 import shapely
 import geopandas as gpd
 from shapely.geometry import Polygon, MultiPolygon, LineString, Point
+from shapely.geometry.polygon import orient
 from shapely.affinity import affine_transform
 from shapely.ops import unary_union
 from shapely.validation import make_valid
@@ -141,6 +142,11 @@ def _extrude_man(poly_mm, z0, z1):
     Uses manifold3d's CrossSection rather than trimesh's earcut: the border
     corridor is a long, very thin, highly detailed ribbon and earcut produces
     inverted or degenerate triangulations on it.
+
+    CrossSection fills by the Positive winding rule, so every exterior is
+    wound counter-clockwise and every hole clockwise (``orient``).  For valid
+    polygons that fills exactly what the even-odd rule did before manifold3d
+    4.0 removed the choice.
     """
     height = z1 - z0
     if height <= 0:
@@ -151,13 +157,14 @@ def _extrude_man(poly_mm, z0, z1):
         if poly.area <= 0:
             continue
         for pp in _polys(poly.buffer(0)):          # repair self-touching rings
+            pp = orient(pp, sign=1.0)              # CCW shell, CW holes
             contours.append(list(pp.exterior.coords)[:-1])
             for r in pp.interiors:
                 contours.append(list(r.coords)[:-1])
     if not contours:
         return None
 
-    man = m3d.CrossSection(contours, m3d.FillRule.EvenOdd).extrude(height)
+    man = m3d.CrossSection(contours).extrude(height)
     if z0:
         man = man.translate([0.0, 0.0, z0])
     return man

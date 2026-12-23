@@ -213,8 +213,10 @@ class TestMeshStage:
         window.exag_spin.setValue(20.0)
         high = _run_mesh(window)
         base = window.base_spin.value()
+        # rel 1e-5, not 1e-6: manifold3d 4.0 simplify may move a vertex, so
+        # the top of each solid can sit a few float32 ulps from the raw one.
         assert high.extent_mm[2] - base == pytest.approx(
-            2 * (low.extent_mm[2] - base), rel=1e-6)
+            2 * (low.extent_mm[2] - base), rel=1e-5)
 
     def test_cut_checkbox_controls_the_boundary(self, tmp_path):
         window = _loaded(tmp_path, target_crs=DEM_CRS)

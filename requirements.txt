@@ -14,8 +14,7 @@ topojson==2.2
 # 3D model handling
 trimesh==5.2.6
 # Watertight booleans, extrusion and mesh simplification
-# Held below 4.0: 4.0 drops FillRule, which LIB_border_connectors uses
-manifold3d==3.5.5
+manifold3d==4.0.0
 numpy==2.5.5
 scipy==1.18.1
 

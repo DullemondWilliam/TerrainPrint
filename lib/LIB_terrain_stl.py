@@ -568,9 +568,11 @@ def simplify_solid(mesh, tolerance_mm):
     ``tolerance_mm`` of where it was -- manifold3d's error-bounded simplify.
 
     Flat ground, lakes, the base and the walls lose most of theirs; relief
-    keeps what it needs.  The result is built from a subset of the original
-    vertices, so the walls and pocket corners stay where they were cut, and
-    it stays watertight.  0 (or less) leaves ``mesh`` as it is, and so does a
+    keeps what it needs, and it stays watertight.  Since manifold3d 4.0 a
+    collapse may move a vertex rather than keep one of the originals, so the
+    walls and pocket corners can shift too, but by no more than
+    ``tolerance_mm`` (0.01 mm by default, a twentieth of the 0.2 mm connector
+    clearance).  0 (or less) leaves ``mesh`` as it is, and so does a
     simplify that fails or comes back unprintable.
     """
     if not tolerance_mm or tolerance_mm <= 0 or len(mesh.faces) == 0:

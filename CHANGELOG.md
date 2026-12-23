@@ -14,7 +14,10 @@ tagged yet; `pyproject.toml` carries 0.1.0.
   and PySide6 6.12.
 - geopandas reads and writes files through **pyogrio** instead of fiona, which
   has no 3.15 wheels.
-- manifold3d is held below 4.0, which drops the `FillRule` the connectors use.
+- manifold3d 4.0. It fills cross-sections by winding only, so the connector
+  extrusion now orients each polygon (exterior counter-clockwise, holes
+  clockwise). Its simplify may move a vertex by up to the tolerance
+  (0.01 mm) instead of keeping only original vertices.
 - CI runs on Python 3.15.
 
 ### Added
