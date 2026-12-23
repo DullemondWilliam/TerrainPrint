@@ -5,6 +5,12 @@ removal**, **lake removal**, and **freehand drawing and erasing** on one
 province GeoJSON at a time, with **undo/redo**, reusing the existing `lib.LIB_*`
 modules.
 
+> **Status: built.** `UI_island_editor.py` implements these requirements, and
+> `tests/test_island_editor_*.py` (12 files) test them. The side panel's
+> thin-land and stress-point layers came later and are not specified here; the
+> [Usage Guide](USAGE_GUIDE.md#5-clean-up-each-province-the-island-editor)
+> describes them, with the rest of the editor.
+
 ## 1. Purpose & scope
 
 Fold the three single-purpose harnesses ([UI_island_merge.py](../harnesses/UI_island_merge.py),

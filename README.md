@@ -98,6 +98,9 @@ alternative; see [USING_DEMTO3D.md](docs/USING_DEMTO3D.md).
 
 ## Documentation
 
+Every document is listed, by what it is for, in the
+**[documentation index](docs/README.md)**. The two to start with:
+
 - [Usage Guide](docs/USAGE_GUIDE.md): province files to printable STLs, step by
   step, including [Troubleshooting](docs/USAGE_GUIDE.md#8-troubleshooting). The
   most common problem is `ModuleNotFoundError`, which means the requirements

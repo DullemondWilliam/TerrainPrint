@@ -1,0 +1,63 @@
+# Changelog
+
+Notable changes to TerrainPrint. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No version has been
+tagged yet; `pyproject.toml` carries 0.1.0.
+
+## Unreleased
+
+### Changed
+
+- **Python 3.15**, up from 3.10, which reached end of life in October 2026.
+  Every dependency is re-pinned to a release with 3.15 wheels: among them
+  numpy 2.5, pandas 3.1, shapely 2.2, geopandas 1.2, rasterio 1.5, trimesh 5.2
+  and PySide6 6.12.
+- geopandas reads and writes files through **pyogrio** instead of fiona, which
+  has no 3.15 wheels.
+- manifold3d is held below 4.0, which drops the `FillRule` the connectors use.
+- CI runs on Python 3.15.
+
+### Added
+
+- Where the elevation model comes from (NRCan's MRDEM), with the QGIS steps
+  and `gdalwarp` commands that make `Canada120m.tif`.
+- [Printing and Assembly](docs/PRINTING.md): what the pieces have been printed
+  with, which way up, sizes and fit, how they go together, and what no print
+  has recorded yet.
+- A [documentation index](docs/README.md), this changelog and
+  [CONTRIBUTING.md](CONTRIBUTING.md).
+- The docs say plainly that TerrainPrint is Windows-only.
+
+### Fixed
+
+- Design records that still described the removed province viewer, the seam
+  conditioner and split keep-out as unbuilt, and references to docs that do
+  not exist.
+- The amputate report test no longer depends on how GEOS bevels one wedge.
+
+## 0.1.0 — 2026-11-01
+
+The state of the project when it went public: the first pull request merged,
+on the version `pyproject.toml` has carried since. Not tagged.
+
+- **Island editor** (`UI_island_editor.py`): remove small islands, amputate
+  land too thin to print, merge and bridge islands, draw and erase by hand,
+  remove lakes, box selection, undo and redo. A side panel scores the edits
+  against the original and marks thin land and the necks at risk of breaking.
+  **Real Size** shows a province at its printed size, calibrated by
+  `ScreenRuler.py`.
+- **Terrain editor** (`UI_terrain_editor.py`) in three tabs:
+  - **Import** the DEM, the provinces to print and the regions around them;
+  - **Borders**: simplify every outline in one topology, carve the border
+    corridor, place dovetail connectors (and edit them by hand), plan where the
+    border bar is split;
+  - **STL**: warp and crop the DEM to EPSG:3347, mesh a watertight solid, cut
+    it to the coastline, pocket it for the connectors, and drape the border bar
+    over the terrain. **Process All** builds every piece in one run.
+- **Libraries** in `lib/` that take their settings as structures and never read
+  the config themselves, with a harness for each in `harnesses/`.
+- Settings in `project_config.json`, with per-computer changes in
+  `project_config.local.json`.
+- A pytest suite of about 2,000 tests, run by CI on Windows.
+- Measured optimizations of the geometry and raster code, recorded in
+  [Performance](docs/PERFORMANCE.md).
