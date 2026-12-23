@@ -882,10 +882,13 @@ def _descend(profile, reps, edges, nnode, params: StressParams):
     Two masses come out of each join, and the difference matters.  ``a_mm2`` is
     what is *standing* at the throat -- everything wider than it -- which is a
     lower bound on the branch, because the branch's own coastal fringe is
-    narrower than the throat and has not arrived yet.  ``a_upper`` is every pixel
-    that ever drains into those nodes, which is an upper bound.  The join is
-    dropped here only when the **upper** bound is too small, so the pre-filter
-    cannot lose a neck; :func:`_score` then measures the truth by cutting, for
+    narrower than the throat and has not arrived yet.  ``a_upper`` is the whole
+    land mass the join lies in less what stands on the other side, which is an
+    upper bound whatever the tiling.  (It was once the sum of the nodes' own
+    masses, which is not: the fringe can sit in nodes that join later, and a 2 mm
+    bar between two 36 mm² squares was dropped whenever it fell in one tile.)
+    The join is dropped here only when the **upper** bound is too small, so the
+    pre-filter cannot lose a neck; :func:`_score` then measures the truth by cutting, for
     the handful of candidates worth the labelling.
 
     Dropping early is not merely tidier.  Nunavut makes some three thousand
@@ -905,15 +908,21 @@ def _descend(profile, reps, edges, nnode, params: StressParams):
                                 provs[order])
     ones = np.ones(rows.size)
     floor = params.min_lobe_mm2
+    # Each node's whole land mass: the component it ends up in once every edge
+    # is active.  Both sides of a join, and every fringe pixel either could
+    # ever claim, lie inside it -- which is what makes the bound below sound.
+    _, final_lab = csgraph.connected_components(
+        sparse.coo_matrix((ones, (rows, cols)), shape=(nnode, nnode)).tocsr(),
+        directed=False)
+    land_total = np.bincount(final_lab, weights=avail[:, 1])
     events = []
-    prev_lab = prev_area = prev_upper = prev_rep = None
+    prev_lab = prev_area = prev_rep = None
     for step in range(nbands, 0, -1):
         k = int(np.searchsorted(-steps, -step, side="right"))
         graph = sparse.coo_matrix((ones[:k], (rows[:k], cols[:k])),
                                   shape=(nnode, nnode)).tocsr()
         ncc, lab = csgraph.connected_components(graph, directed=False)
         area = np.bincount(lab, weights=avail[:, step], minlength=ncc)
-        upper = np.bincount(lab, weights=avail[:, 1], minlength=ncc)
         # One representative node per component, for seeding a branch.
         rep_of = np.full(ncc, -1, np.int64)
         rep_of[lab[::-1]] = np.arange(nnode)[::-1]
@@ -931,8 +940,13 @@ def _descend(profile, reps, edges, nnode, params: StressParams):
                     continue        # nothing joined here
                 members = old[s:e]
                 big = members[np.argsort(-prev_area[members])]
+                total = land_total[final_lab[prev_rep[big[0]]]]
                 for other in big[1:]:
-                    if min(prev_upper[big[0]], prev_upper[other]) < floor:
+                    # Sound bounds: one side holds at most the whole land mass
+                    # less what already stands on the other.
+                    a_up = total - prev_area[other]
+                    b_up = total - prev_area[big[0]]
+                    if min(a_up, b_up, total / 2.0) < floor:
                         continue    # nothing large enough is being held up
                     if found is None:
                         found = _meeting_places(rows[:k], cols[:k], provs[:k],
@@ -941,14 +955,14 @@ def _descend(profile, reps, edges, nnode, params: StressParams):
                         step=step,
                         a_mm2=float(prev_area[big[0]]),
                         b_mm2=float(prev_area[other]),
-                        a_upper=float(prev_upper[big[0]]),
-                        b_upper=float(prev_upper[other]),
+                        a_upper=float(a_up),
+                        b_upper=float(b_up),
                         a_node=int(prev_rep[big[0]]),
                         b_node=int(prev_rep[other]),
                         prov=found.get((min(big[0], other), max(big[0], other)),
                                        -1),
                     ))
-        prev_lab, prev_area, prev_upper, prev_rep = lab, area, upper, rep_of
+        prev_lab, prev_area, prev_rep = lab, area, rep_of
     return events
 
 
@@ -1369,11 +1383,17 @@ def _score(events, grid, params: StressParams):
         ev["other_seed"] = ev["a_node"] if lighter else ev["b_node"]
         keep.append(ev)
 
-    # Rank on the *upper* bound over throat squared -- a monotone stand-in for
-    # severity -- so the candidates worked up into geometry are optimistically
-    # chosen.  Ranking on the standing mass instead would sort a wide throat
-    # down on its own missing fringe, which is the thing being corrected for.
-    keep.sort(key=lambda e: -min(e["a_upper"], e["b_upper"])
+    # Rank on the lighter side's *standing* mass over throat squared -- a
+    # monotone stand-in for severity -- to choose which WORST_KEPT candidates
+    # are worked up into geometry.  The standing mass is the merge tree's own
+    # number, so it does not depend on the tiling.  Ranking used to be on the
+    # sum of the nodes' masses, which does: British Columbia's count moved
+    # 3/4/4/4/3/3/3 and Newfoundland's 2/2/3/2/2/3/3 across tiles of 16 to 512
+    # cells and one tile, and both hold at 3 and 2 on standing mass.  The sound
+    # bounds the filter uses cannot rank: on a big piece they are nearly the
+    # whole land for every join, and ranked on them the twenty slots filled
+    # with joins that were not necks at all.
+    keep.sort(key=lambda e: -min(e["a_mm2"], e["b_mm2"])
               / max(params.mm_of_step(e["step"]), 1e-9) ** 2)
     # One labelling of the land, shared: it is what lets the far side of a cut
     # be had by subtraction instead of by a second search.

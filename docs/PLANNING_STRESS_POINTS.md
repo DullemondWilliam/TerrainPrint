@@ -820,3 +820,64 @@ not: it filters a measurement already made, the viewer has its own reason for it
 own floor (1.0, because a survey of thirteen provinces starts from the ones that
 will break), and sharing it would let one window's display filter silently
 retune the other's.
+
+
+---
+
+## 14. The residue was in the pre-filter and the ranking
+
+§12 left a residue "in the tile summary", and §13 a wide neck lost at large
+tiles. Both turned out to be the two places the descent's output was used
+before any cutting, not the summary itself.
+
+**The "upper bound" was not one.** The pre-filter dropped a join when either
+side's `a_upper` fell under `min_lobe_mm2`, and `a_upper` was the sum of the
+masses of the nodes standing on that side. A branch's narrow fringe can sit in
+nodes that join later, and which nodes those are depends on the tiling. For the
+2 mm dumbbell in one tile, the lighter side summed to 16.6 mm², under the 25 mm²
+floor, while the cut measures 26 mm², so the neck was dropped; at 128 the
+grouping happened to give 36.4. The bound is now the whole land mass of the
+connected piece less what stands on the other side, which cannot be exceeded
+whatever the tiling. The dumbbell is found at every tile size, one tile
+included, and `test_a_wide_neck_is_found_at_every_tile_size` holds it.
+
+**The ranking used the same sum.** Only `WORST_KEPT` (20) candidates are worked
+up into geometry, and a real province offers hundreds (Nova Scotia 223, British
+Columbia 498, Newfoundland 792, on the uncleaned files), so the order decides
+the answer. Three orders were measured across tiles of 16, 32, 64, 128, 256 and
+512 cells and one tile:
+
+| Ranked on | British Columbia | Newfoundland |
+|---|---|---|
+| the nodes' summed masses (before) | 3/4/4/4/3/3/3 | 2/2/3/2/2/3/3 |
+| the new sound bound | 0 everywhere | 0 everywhere |
+| the lighter side's standing mass | **3 everywhere** | **2 everywhere** |
+
+The sound bound cannot rank: on a large piece it is nearly the whole land for
+every join, and the twenty slots filled with joins that were not necks. The
+standing mass is the merge tree's own number, which §12 found the same at every
+tiling, so ranking on it takes the tiling out of the choice. Nova Scotia and
+the synthetic shapes are unchanged.
+
+§2 worried that it sorts a wide throat down on its missing fringe, and it does,
+a little: at 128 the old order found a fourth British Columbia neck, 2.78 mm
+holding 57 mm² (severity 0.16), which the new order leaves outside the twenty.
+The old order found it only at 32 to 128. What decides it is the cap, not the
+tiling. With the new ranking the counts are the same at every tile size for any
+cap, and raising the cap reports more of the sound, wide necks at no measured
+cost:
+
+| `WORST_KEPT` | British Columbia | Newfoundland | Time per run |
+|---|---|---|---|
+| 20 (shipped) | 3 | 2 | 10.3 s / 9.4 s |
+| 40 | 5 | 3 | 9.7 s / 9.1 s |
+| 80 | 5 | 4 | 9.5 s / 9.0 s |
+
+The cap stays at 20 for now: raising it changes what every window reports, and
+that is a decision about the display, not a fix.
+
+**What is still open.** `twice_joined(0.4, 0.4)`, two equal bars around a lake,
+reports severity 0.73 at a 64-cell tile and 0.90 elsewhere: with the two bars
+tied, which one is worked up still follows the tiling. The counts above are on
+the uncleaned province files, not the cleaned ones §12 measured, and
+`tile_px` stays at 128 because every recorded severity was measured there.

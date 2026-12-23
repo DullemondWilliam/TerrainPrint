@@ -43,6 +43,12 @@ tagged yet; `pyproject.toml` carries 0.1.0.
 
 ### Fixed
 
+- **Stress results depended on the tile size.** The pre-filter's "upper bound"
+  on a side's mass was not one, and dropped real necks (a 2 mm bar between two
+  36 mm² squares, whenever it fell in one tile); the candidates were also
+  ranked on it. The bound is now the whole land mass less the other side, and
+  candidates are ranked on standing mass. British Columbia and Newfoundland
+  report the same neck count at every tile size from 16 cells to one tile.
 - **The border bar's top stood off the terrain.** The height sampler blended
   four grid corners bilinearly, but the terrain mesh splits each cell into two
   triangles, so the bar could stand up to 2.5 mm off a solid's surface

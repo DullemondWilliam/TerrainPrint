@@ -293,6 +293,22 @@ class TestTheTilingIsNotInTheAnswer(StressTestCase):
         return [(round(n.severity, 6), round(n.throat_mm, 6),
                  round(n.load_mm2, 3), round(n.lever_mm, 3)) for n in report.necks]
 
+    def test_a_wide_neck_is_found_at_every_tile_size(self):
+        """A 2 mm bar between two 36 mm² squares, up to one tile for the lot.
+
+        It was lost whenever the whole grid fell in one tile: the pre-filter
+        dropped the join on the sum of the nodes' masses (16.6 mm², under the
+        25 mm² floor), though the cut measures 26 mm². The fringe of a branch
+        can sit in nodes that join later, so that sum was never an upper bound;
+        the bound now is the whole land mass less the other side.
+        """
+        wide = self.dumbbell(2.0)
+        answers = {tile: self._necks(wide, tile)
+                   for tile in self.TILES + (256, 100_000)}
+        for tile, necks in answers.items():
+            self.assertEqual(len(necks), 1, f"tile_px={tile}: {necks}")
+        self.assertEqual(len(set(map(tuple, answers.values()))), 1, answers)
+
     def test_a_dumbbell_reads_the_same_at_every_tile_size(self):
         for neck_mm in (0.2, 1.0):
             geom = self.dumbbell(neck_mm)
@@ -424,13 +440,13 @@ class TestTheSettingsAreShared(StressTestCase):
             os.unlink(path)
 
     def test_the_tile_default_is_the_one_everything_was_measured_at(self):
-        """``tile_px`` is not yet a pure speed knob, so the default is pinned.
+        """The default every recorded number was measured at stays pinned.
 
-        Both ends of the range are wrong in different directions: small tiles
-        over-report on a ragged coast, and large ones drop wide necks outright --
-        a 2 mm bar between two 36 mm² squares is found at 128 and lost at 256.
-        The counts settling as tiles grow reads like convergence on the truth and
-        is not, which is exactly why this is a test and not a comment.
+        Large tiles once dropped wide necks outright -- a 2 mm bar between two
+        36 mm² squares was found at 128 and lost at 256, because the pre-filter's
+        "upper bound" was not one. That is fixed (see
+        ``test_a_wide_neck_is_found_at_every_tile_size``), but the severities
+        recorded in the docs were all measured at 128, so it stays.
         """
         self.assertEqual(StressParams().tile_px, 128)
         wide = self.dumbbell(2.0)
