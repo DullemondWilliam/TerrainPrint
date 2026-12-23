@@ -40,6 +40,12 @@ tagged yet; `pyproject.toml` carries 0.1.0.
 
 ### Fixed
 
+- **The border bar's top stood off the terrain.** The height sampler blended
+  four grid corners bilinearly, but the terrain mesh splits each cell into two
+  triangles, so the bar could stand up to 2.5 mm off a solid's surface
+  (one-cell 8 km rise, ×10, 1:8,000,000). It now interpolates on the mesh's own
+  triangles. The bar still matches a province exactly only where both were
+  sampled at the same resolution.
 - Design records that still described the removed province viewer, the seam
   conditioner and split keep-out as unbuilt, and references to docs that do
   not exist.

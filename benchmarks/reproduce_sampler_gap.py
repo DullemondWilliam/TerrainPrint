@@ -1,4 +1,8 @@
-"""Reproduce the documented, pre-existing sampler/mesh interpolation mismatch."""
+"""Check the sampler/mesh interpolation case recorded in docs/PERFORMANCE.md.
+
+The bilinear sampler once returned 4.5 mm where the mesh is 2.0 mm (gap 2.5).
+Since surface_sampler interpolates on the mesh's own triangles, the gap is 0.
+"""
 
 import json
 from pathlib import Path

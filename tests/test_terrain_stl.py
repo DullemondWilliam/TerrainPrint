@@ -209,6 +209,44 @@ class TestSurfaceSampler:
         x, y = west + 5.0 * RES, north - 5.5 * RES
         assert sample([x], [y])[0] == pytest.approx(450.0 * EXAG / MPM + BASE)
 
+    def test_matches_the_solid_between_its_vertices_on_rough_ground(
+            self, tmp_path):
+        """Off the vertices, on ground that is not a plane, the sampler is
+        the solid's own top: the ramp above is planar, where bilinear and
+        the mesh's triangles agree, so it could not see the difference."""
+        from matplotlib.tri import LinearTriInterpolator, Triangulation
+        dem = _write_dem(tmp_path, data=_rough())
+        res = terrain_to_stl(dem, params=_params())
+        rows, cols = _rough().shape
+        n = rows * cols
+        v, f = res.mesh.vertices, res.mesh.faces
+        top = f[(f < n).all(axis=1)]
+        surface = LinearTriInterpolator(Triangulation(v[:n, 0], v[:n, 1], top),
+                                        v[:n, 2])
+        rng = np.random.default_rng(7)
+        x_mm = rng.uniform(0.0, (cols - 1) * RES / MPM, 2000)
+        y_mm = rng.uniform(0.0, (rows - 1) * RES / MPM, 2000)
+        mesh_z = np.asarray(surface(x_mm, y_mm))
+        sampled = surface_sampler(dem, _params())(
+            res.origin_m[0] + x_mm * MPM, res.origin_m[1] + y_mm * MPM)
+        assert np.abs(sampled - mesh_z).max() < 1e-9
+
+    def test_one_cell_rise_follows_the_mesh_diagonal(self, tmp_path):
+        """The case PERFORMANCE.md recorded: one corner 8000 m up. The mesh
+        splits the cell along its top-right / bottom-left diagonal, so that
+        diagonal's midpoint is the mean of two corners at the base (2.0 mm),
+        where a bilinear blend of all four said 4.5 mm."""
+        data = np.array([[0, 0], [0, 8000]], dtype="float32")
+        sample = surface_sampler(_write_dem(tmp_path, data=data), _params())
+        west, north = ORIGIN
+        centre = (west + 1.0 * RES, north - 1.0 * RES)
+        assert sample([centre[0]], [centre[1]])[0] == pytest.approx(BASE)
+        # Three quarters of the way to the raised corner: inside the lower
+        # triangle, a quarter of a cell from each of its far edges.
+        x, y = west + 1.25 * RES, north - 1.25 * RES
+        raised = 8000.0 * EXAG / MPM
+        assert sample([x], [y])[0] == pytest.approx(BASE + 0.5 * raised)
+
     def test_off_the_raster_and_nodata_are_the_bare_base(self, tmp_path):
         data = _elevation()
         data[:, 10] = NODATA

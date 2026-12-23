@@ -486,10 +486,13 @@ def surface_sampler(raster, params=None):
     A function ``(xs_m, ys_m) -> print-mm heights`` over ``raster``'s surface.
 
     The heights are the ones :func:`terrain_to_stl` would give the top of a
-    solid meshed from the same raster -- the same pixel-centre grid, linearly
-    interpolated between centres, through the same elevation -> mm rule -- so
-    a piece built beside the solid (the border bar) can stand as tall as the
-    ground it meets.  Points are in the raster's CRS; off the raster, or on
+    solid meshed from the same raster -- the same pixel-centre grid, linear on
+    the same two triangles per cell, through the same elevation -> mm rule --
+    so a piece built beside the solid (the border bar) can stand as tall as
+    the ground it meets.  That holds exactly only for the *same* raster: the
+    border bar is sampled from its own warp at ``print.border_res_m``, so
+    where a province was cropped at another resolution the two surfaces are
+    different samplings of the ground and can still differ.  Points are in the raster's CRS; off the raster, or on
     nodata, the ground is at the floor (the bare base).
     """
     params = params or TerrainParams()
@@ -513,9 +516,15 @@ def surface_sampler(raster, params=None):
         c0 = np.minimum(np.floor(c).astype(int), cols)
         r0 = np.minimum(np.floor(r).astype(int), rows)
         fc, fr = c - c0, r - r0
-        top = padded[r0, c0] * (1 - fc) + padded[r0, c0 + 1] * fc
-        bottom = padded[r0 + 1, c0] * (1 - fc) + padded[r0 + 1, c0 + 1] * fc
-        return top * (1 - fr) + bottom * fr
+        tl, tr = padded[r0, c0], padded[r0, c0 + 1]
+        bl, br = padded[r0 + 1, c0], padded[r0 + 1, c0 + 1]
+        # Linear on the mesh's own two triangles, not bilinear: _faces splits
+        # each cell along its top-right / bottom-left diagonal, so a bilinear
+        # blend of four corners stands off the surface the solid really has
+        # (2.5 mm at the midpoint of a one-cell 8 km rise, ×10, 1:8M).
+        upper = tl + fc * (tr - tl) + fr * (bl - tl)
+        lower = br + (1 - fc) * (bl - br) + (1 - fr) * (tr - br)
+        return np.where(fc + fr <= 1.0, upper, lower)
 
     return sample
 
