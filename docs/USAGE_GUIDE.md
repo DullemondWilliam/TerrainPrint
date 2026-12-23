@@ -170,6 +170,11 @@ than the nozzle, spits narrower than a line of plastic, necks of land that will
 snap when the piece is handled. The island editor is where you fix those, one
 province at a time.
 
+![The island editor with Nova Scotia open. Thin land is marked red along the coast, and the one neck at risk, at the Strait of Canso, is ringed.](images/island_editor.png)
+
+*Nova Scotia as imported, with **Printability** and **Stress** shown: red marks
+land under 1 mm wide, and the ring marks the one neck at risk of breaking.*
+
 ### Open and save
 
 - **Import GeoJSON …** (Ctrl+O) opens one province from
@@ -246,6 +251,11 @@ the latest result of the tab you're on.
 
 ### Tab 1 · Import
 
+![The Import tab with New Brunswick, Nova Scotia and Prince Edward Island added to print, and Québec and Maine as surrounding regions.](images/terrain_editor_import.png)
+
+*Three Maritime provinces to print (red), with Québec and Maine around them
+(grey). No DEM is loaded yet: the Borders tab works without one.*
+
 - **Import GeoTIFF …** (Ctrl+O) opens the DEM. Only a small overview is read, so
   even the 7 GB national file opens in under a second. Use
   `Data/Canada120m-3347/Canada120m_3347.tif` if you have it: it is already in
@@ -260,6 +270,12 @@ the latest result of the tab you're on.
 
 This tab carves the **corridor** between the provinces (the space the border bar
 fills) and places the **connectors** that lock the bar to them.
+
+![The Borders tab after Define: a dark 2 mm corridor runs along New Brunswick's borders, with four green connectors reaching into the province.](images/terrain_editor_borders.png)
+
+*The same provinces after **Define**: the 2 mm corridor (dark grey) and four
+connectors (green). The report under the controls says what Define changed and
+dropped.*
 
 1. **Set the borders up.** These are the tolerances for coastlines and for
    shared borders, the seam clean-up, the corridor **Width**, **Enclaves** (bits

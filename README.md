@@ -14,6 +14,8 @@ The map prints as separate pieces:
 Everything is built at one map scale (1:8,000,000 by default) and every setting
 is given in printed millimetres.
 
+![The terrain editor's Borders tab: the border corridor and its connectors carved between New Brunswick, Nova Scotia and Prince Edward Island.](docs/images/terrain_editor_borders.png)
+
 ## Quick Start
 
 You need Python 3.15 and Windows. TerrainPrint is developed and tested on

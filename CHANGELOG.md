@@ -27,6 +27,8 @@ tagged yet; `pyproject.toml` carries 0.1.0.
 - A [documentation index](docs/README.md), this changelog and
   [CONTRIBUTING.md](CONTRIBUTING.md).
 - The docs say plainly that TerrainPrint is Windows-only.
+- Screenshots of the island editor and of the terrain editor's Import and
+  Borders tabs, in the README and the Usage Guide.
 
 ### Fixed
 
