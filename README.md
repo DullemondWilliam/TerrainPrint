@@ -30,8 +30,12 @@ py -3.15 -m venv .venv
 ```
 
 **2. Add the elevation model.** The DEM is not in the repository (about 7 GB).
-Put it at `Data/Canada120m-Orig/Canada120m.tif`, or a copy already reprojected
-to EPSG:3347 at `Data/Canada120m-3347/Canada120m_3347.tif`. The province files
+It is NRCan's [MRDEM](https://open.canada.ca/data/en/dataset/18752265-bda3-498c-a4ba-9dfe68cb98da)
+terrain model, downsampled from 30 m to 120 m; the
+[Usage Guide](docs/USAGE_GUIDE.md#getting-the-elevation-model) gives the QGIS
+steps and the one `gdalwarp` command that make it. Put it at
+`Data/Canada120m-Orig/Canada120m.tif`, or a copy already reprojected to
+EPSG:3347 at `Data/Canada120m-3347/Canada120m_3347.tif`. The province files
 are included, so the island editor works without it.
 
 **3. Run the two editors, in this order**
@@ -115,6 +119,9 @@ findings, see [Performance](docs/PERFORMANCE.md).
 ## Data Sources
 
 - Province boundaries: [SimpleMaps](https://simplemaps.com)
+- Elevation: [Medium Resolution Digital Elevation Model (MRDEM)](https://open.canada.ca/data/en/dataset/18752265-bda3-498c-a4ba-9dfe68cb98da),
+  Natural Resources Canada, under the
+  [Open Government Licence – Canada](https://open.canada.ca/en/open-government-licence-canada)
 - Natural Earth data: [Natural Earth](https://www.naturalearthdata.com)
 
 ## License

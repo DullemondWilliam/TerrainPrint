@@ -50,6 +50,61 @@ The US states in `JSon-Provinces-Orig` (`US_*.geojson`) are there as
 **surrounding** regions: they shape the borders along the frontier but are
 never printed.
 
+### Getting the elevation model
+
+The DEM is the only input not in the repository. `Canada120m.tif` is Natural
+Resources Canada's **Medium Resolution Digital Elevation Model (MRDEM)**,
+downsampled from 30 m to 120 m pixels.
+
+| | |
+|---|---|
+| Dataset | [MRDEM, CanElevation Series](https://open.canada.ca/data/en/dataset/18752265-bda3-498c-a4ba-9dfe68cb98da) (open.canada.ca) |
+| Layer | **DTM**, the bare-earth terrain model. Not the DSM, which includes trees and buildings. |
+| File | `https://datacube-prod-data-public.s3.ca-central-1.amazonaws.com/store/elevation/mrdem/mrdem-30/mrdem-30-dtm.tif` |
+| CRS | EPSG:3979 (Canada Atlas Lambert), heights in metres (CGVD2013) |
+| Licence | [Open Government Licence – Canada](https://open.canada.ca/en/open-government-licence-canada) |
+
+The 30 m file is a Cloud-Optimized GeoTIFF that NRCan intends to be streamed,
+not downloaded. Both routes below read it over the network and write only the
+120 m result. They need GDAL, which comes with QGIS. On Windows, run the GDAL
+commands in the **OSGeo4W Shell** that QGIS installs.
+
+**In QGIS.** Choose **Layer ▸ Add Layer ▸ Add Raster Layer**, set **Source
+type** to **Protocol: HTTP(S), cloud, etc.**, and paste the file URL. Then choose
+**Raster ▸ Projections ▸ Warp (Reproject)** and set:
+
+- **Target CRS**: EPSG:3979, the same as the source;
+- **Resampling method**: Average;
+- **Output file resolution in target georeferenced units**: 120;
+- **Nodata value for output bands**: -32767;
+- **Reprojected**: save to `Data/Canada120m-Orig/Canada120m.tif`.
+
+**With GDAL.** The same thing in one command:
+
+```powershell
+gdalwarp -tr 120 120 -tap -r average -dstnodata -32767 -ot Float32 `
+  -co COMPRESS=DEFLATE -co TILED=YES -co BIGTIFF=YES `
+  /vsicurl/https://datacube-prod-data-public.s3.ca-central-1.amazonaws.com/store/elevation/mrdem/mrdem-30/mrdem-30-dtm.tif `
+  Data/Canada120m-Orig/Canada120m.tif
+```
+
+- `-tr 120 120` sets the 120 m pixel and `-tap` snaps the grid to multiples of it.
+- `-r average` averages each 4 × 4 block of 30 m pixels. This is the same
+  default the project uses when it resamples
+  ([why](USING_RASTER_REPROJECT.md#resampling-why-the-default-is-average)).
+- `-dstnodata -32767` is the nodata value the project's libraries expect.
+
+The terrain editor warps each province into the print CRS (EPSG:3347) as it
+crops it, so `Canada120m.tif` is all you need. If you also want the optional
+pre-warped copy, add `-t_srs EPSG:3347`. The result is large: the whole country
+at 120 m in EPSG:3347 is a 47,831 × 42,126 grid.
+
+```powershell
+gdalwarp -t_srs EPSG:3347 -tr 120 120 -tap -r average -dstnodata -32767 -ot Float32 `
+  -co COMPRESS=DEFLATE -co TILED=YES -co BIGTIFF=YES `
+  Data/Canada120m-Orig/Canada120m.tif Data/Canada120m-3347/Canada120m_3347.tif
+```
+
 ## 3. The workflow at a glance
 
 ```
