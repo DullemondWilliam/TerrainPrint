@@ -22,7 +22,6 @@ you can click by mistake.
 """
 
 import pytest
-from shapely.geometry import box
 
 from PySide6.QtWidgets import QGridLayout
 

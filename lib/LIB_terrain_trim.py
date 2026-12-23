@@ -50,8 +50,7 @@ from shapely.affinity import affine_transform
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-from lib.LIB_border_connectors import (ConnectorParams, DEFAULT_SCALE,
-                                       EPSG_METRIC, _extrude_man,
+from lib.LIB_border_connectors import (ConnectorParams, EPSG_METRIC, _extrude_man,
                                        _man_to_trimesh, _safe_union,
                                        load_connector_params)
 from lib.LIB_project_config import settings_files

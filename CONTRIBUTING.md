@@ -70,8 +70,18 @@ rules that hold it together:
   `benchmarks/`, and record the results as [Performance](docs/PERFORMANCE.md)
   does.
 
-`pyproject.toml` has settings for black and isort (100 columns), but nothing
-enforces them yet, and CI does not run them.
+CI runs **ruff** on every push and pull request, and fails on unused imports
+and variables, undefined names, redefinitions and syntax errors. Check before
+you commit:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install ruff
+.\.venv\Scripts\python.exe -m ruff check .
+```
+
+Formatting is not enforced. `pyproject.toml` has settings for black and isort
+(100 columns), but the code does not follow them, and reformatting it all at
+once would bury `git blame`.
 
 ## Commits and pull requests
 

@@ -18,7 +18,8 @@ tagged yet; `pyproject.toml` carries 0.1.0.
   extrusion now orients each polygon (exterior counter-clockwise, holes
   clockwise). Its simplify may move a vertex by up to the tolerance
   (0.01 mm) instead of keeping only original vertices.
-- CI runs on Python 3.15.
+- CI runs on Python 3.15, and a new lint job fails on unused imports and
+  variables, undefined names and syntax errors (ruff, pyflakes rules only).
 - The package is named `terrainprint` (was `3d-terrain`), and declares its
   licence as an SPDX expression, as setuptools requires from February 2027.
 - Affine transforms compose and apply with `@`, as affine 3.0 asks, instead of
@@ -43,6 +44,8 @@ tagged yet; `pyproject.toml` carries 0.1.0.
   conditioner and split keep-out as unbuilt, and references to docs that do
   not exist.
 - The amputate report test no longer depends on how GEOS bevels one wedge.
+- Eleven unused imports, two imports shadowed by a later name, and an unused
+  variable.
 
 ## 0.1.0 — 2026-11-01
 
