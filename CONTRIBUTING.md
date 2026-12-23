@@ -5,8 +5,10 @@ For what the tools do, start with the [Usage Guide](docs/USAGE_GUIDE.md).
 
 ## Setup
 
-TerrainPrint is developed and tested on **Windows** with **Python 3.15**. It has
-never been run on macOS or Linux.
+TerrainPrint is developed on **Windows** with **Python 3.15**. CI runs the
+tests on Windows and Ubuntu, and the suite passes in Docker too; see
+[On Linux](docs/USAGE_GUIDE.md#on-linux) for the Linux setup. macOS has never
+been tried.
 
 ```powershell
 git clone https://github.com/DullemondWilliam/TerrainPrint.git
@@ -45,8 +47,11 @@ quicker, and the suite takes a few minutes in full:
 - No test reads `Data/` or needs the DEM. Real coastlines come from the `.wkt`
   fixtures in `tests/`, cut from the tracked province files, and rasters are
   built synthetically in `tmp_path`.
-- CI runs the full suite on Windows with `QT_QPA_PLATFORM=offscreen` on every
-  push to `main` and on every pull request
+- To check a change on Linux from Windows, run the suite in Docker:
+  `docker build -f docker/Dockerfile.test -t terrainprint-test .` then
+  `docker run --rm terrainprint-test`.
+- CI runs the full suite on Windows and Ubuntu, with `QT_QPA_PLATFORM=offscreen`,
+  on every push to `main` and on every pull request
   ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
 
 ## How the code is organized

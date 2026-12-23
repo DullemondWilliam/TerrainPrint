@@ -18,8 +18,9 @@ is given in printed millimetres.
 
 ## Quick Start
 
-You need Python 3.15 and Windows. TerrainPrint is developed and tested on
-Windows only, so the commands below are for PowerShell; macOS and Linux have
+You need Python 3.15. TerrainPrint is developed on Windows, so the commands
+below are for PowerShell. The test suite also passes on Linux, and the
+[Usage Guide](docs/USAGE_GUIDE.md#on-linux) has the Linux commands. macOS has
 never been tried.
 
 **1. Install**

@@ -19,9 +19,10 @@ given in printed millimetres.
 
 ## 1. Setup
 
-You need Python 3.15 on Windows: the pinned requirements are tested on that
-version only, and TerrainPrint has never been run on macOS or Linux.
-`py -0` lists the versions you have installed.
+You need Python 3.15: the pinned requirements are tested on that version only.
+TerrainPrint is developed on Windows; the commands below are for PowerShell,
+and `py -0` lists the Python versions you have installed. For Linux, see
+[On Linux](#on-linux) below. macOS has never been tried.
 
 ```powershell
 py -3.15 -m venv .venv
@@ -33,6 +34,35 @@ Check that everything works by running the test suite. Run it with pytest;
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
+```
+
+### On Linux
+
+The full test suite passes on Ubuntu 26.04 (under WSL) and on Debian (the
+`python:3.15-slim` image), and CI runs it on Ubuntu as well as Windows. The
+editors themselves have only been run on Windows so far.
+
+Qt, OpenGL and Tk need some system libraries. On Ubuntu or Debian:
+
+```bash
+sudo apt-get install libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 \
+  libfontconfig1 libdbus-1-3 libxcb-cursor0 libtk8.6
+python3.15 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pytest -q
+```
+
+If your distribution has no Python 3.15 package,
+[uv](https://docs.astral.sh/uv/) can install one: `uv python install 3.15`.
+
+Without a display (a server, a container, CI), set
+`QT_QPA_PLATFORM=offscreen` for the Qt tests, and run the suite under
+`xvfb-run -a`: `ScreenRuler`'s tests use Tk, which has no offscreen mode. Or
+run the whole suite in Docker, with no setup at all:
+
+```bash
+docker build -f docker/Dockerfile.test -t terrainprint-test .
+docker run --rm terrainprint-test
 ```
 
 ## 2. The data

@@ -34,7 +34,10 @@ tagged yet; `pyproject.toml` carries 0.1.0.
   has recorded yet.
 - A [documentation index](docs/README.md), this changelog and
   [CONTRIBUTING.md](CONTRIBUTING.md).
-- The docs say plainly that TerrainPrint is Windows-only.
+- **Linux.** The suite passes on Ubuntu 26.04 (WSL) and Debian, CI runs it on
+  Ubuntu as well as Windows, and `docker/Dockerfile.test` runs it in a
+  container. The Usage Guide has the Linux setup. The editors themselves have
+  only been run on Windows; macOS has never been tried.
 - Stress necks say when they face a lake: `Neck.lake_sides` (0, 1 or 2), in
   the neck's summary and the island editor's status line, because widening such
   a neck means filling or shrinking the lake.

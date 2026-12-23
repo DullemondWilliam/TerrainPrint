@@ -1,0 +1,14 @@
+# The image needs the code and the tests, nothing machine-specific.
+.git
+.venv
+.claude
+**/__pycache__
+.pytest_cache
+.ruff_cache
+build
+*.egg-info
+project_config.local.json
+.screen_ruler_config.json
+# Everything in Data/ except the tracked province files.
+Data/*
+!Data/JSon-Provinces-Orig
