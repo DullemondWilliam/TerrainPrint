@@ -367,7 +367,7 @@ def _write_dem(tmp_path, crs=WORK, res=3200.0):
     with rasterio.open(path, "w", driver="GTiff", width=cols, height=rows,
                        count=1, dtype="float32", crs=crs, nodata=-32767.0,
                        transform=Affine.translation(x0, y0)
-                       * Affine.scale(res, -res)) as ds:
+                       @ Affine.scale(res, -res)) as ds:
         ds.write(data, 1)
     return path
 
@@ -1302,7 +1302,7 @@ def _write_wide_dem(tmp_path, res=3200.0):
     with rasterio.open(path, "w", driver="GTiff", width=cols, height=rows,
                        count=1, dtype="float32", crs=WORK, nodata=-32767.0,
                        transform=Affine.translation(x0, y0)
-                       * Affine.scale(res, -res)) as ds:
+                       @ Affine.scale(res, -res)) as ds:
         ds.write(data, 1)
     return path
 

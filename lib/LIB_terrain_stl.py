@@ -505,7 +505,7 @@ def surface_sampler(raster, params=None):
     inverse = ~transform
 
     def sample(xs_m, ys_m):
-        col, row = inverse * (np.asarray(xs_m, dtype="float64"),
+        col, row = inverse @ (np.asarray(xs_m, dtype="float64"),
                               np.asarray(ys_m, dtype="float64"))
         # Pixel centres sit at +0.5; +1 more for the pad.
         c = np.clip(np.asarray(col) + 0.5, 0.0, cols + 1.0)

@@ -82,7 +82,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="terrainprint-benchmark-") as tmp:
         path = Path(tmp) / "dem.tif"
         side = 4096
-        transform = Affine.translation(1_000_000, 2_000_000) * Affine.scale(100, -100)
+        transform = Affine.translation(1_000_000, 2_000_000) @ Affine.scale(100, -100)
         data = np.broadcast_to(np.arange(side, dtype=np.float32), (side, side)).copy()
         data[100:300, 500:900] = -32767
         with rasterio.open(path, "w", driver="GTiff", width=side, height=side,
@@ -90,7 +90,7 @@ def main():
                            transform=transform) as dataset:
             dataset.write(data, 1)
         del data
-        geom = Polygon([transform * point for point in
+        geom = Polygon([transform @ point for point in
                         ((0, 0), (side, 0), (side, side), (0, side // 2))])
         params = clip.ClipParams(band_bytes=1 << 20)
         results.append(measure(

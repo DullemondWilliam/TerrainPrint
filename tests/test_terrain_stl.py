@@ -63,7 +63,7 @@ def _write_dem(tmp_path, name="dem.tif", data=None, nodata=NODATA,
     with rasterio.open(path, "w", driver="GTiff", height=data.shape[0],
                        width=data.shape[1], count=1, dtype="float32", crs=crs,
                        nodata=nodata,
-                       transform=Affine.translation(*ORIGIN) * Affine.scale(res, -res)) as ds:
+                       transform=Affine.translation(*ORIGIN) @ Affine.scale(res, -res)) as ds:
         ds.write(data, 1)
     return path
 

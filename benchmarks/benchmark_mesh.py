@@ -46,7 +46,7 @@ def benchmark(baseline_dir, repeats):
     old, new = load_builder(baseline_dir), load_builder(ROOT)
     params = SimpleNamespace(mpm=8000.0, floor_m=0.0, base_height_mm=2.0,
                              z_exaggeration=10.0, clamp_below_floor=True)
-    transform = Affine.translation(7_000_000, 2_000_000) * Affine.scale(8000, -8000)
+    transform = Affine.translation(7_000_000, 2_000_000) @ Affine.scale(8000, -8000)
     rng = np.random.default_rng(2718)
 
     for shape in [(2, 2), (2, 17), (19, 2), (13, 23), (61, 41)]:

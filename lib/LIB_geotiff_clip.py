@@ -209,7 +209,7 @@ def clip_geotiff(raster, geojson, out_path=None, params=None, keep_array=False):
                 arr = _read_band(ds, window, grid, row0, row1, params, dtype)
                 mask = geometry_mask(
                     [geom], out_shape=arr.shape,
-                    transform=grid.transform * Affine.translation(0, row0),
+                    transform=grid.transform @ Affine.translation(0, row0),
                     all_touched=params.all_touched)
                 arr[mask] = nodata
                 _accumulate(result, arr, nodata)
@@ -326,7 +326,7 @@ def _output_grid(ds, window, params):
     height = max(1, int(round(src_h / factor)))
     # Derive the affine from the achieved shape, not the requested factor, so the
     # output covers exactly the source window however the rounding landed.
-    transform = windows.transform(window, ds.transform) * Affine.scale(
+    transform = windows.transform(window, ds.transform) @ Affine.scale(
         src_w / width, src_h / height)
     return _Grid(width, height, transform, (src_w / width, src_h / height))
 
