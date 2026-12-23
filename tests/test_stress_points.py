@@ -169,6 +169,44 @@ class TestWhatCountsAsANeck(StressTestCase):
         self.assertEqual(stress_points(self.dumbbell(2.0), low).necks, [])
 
 
+class TestLakes(StressTestCase):
+    """Which water a neck's throat looks out on: the sea, or a lake."""
+
+    def test_a_dumbbell_in_the_sea_has_no_lake(self):
+        neck = self.only_neck(self.dumbbell(0.4))
+        self.assertEqual(neck.lake_sides, 0)
+        self.assertFalse(neck.lake)
+        self.assertNotIn("lake", str(neck))
+
+    def test_a_bar_between_the_sea_and_a_lake_says_so(self):
+        """Two bars between two squares enclose a lake: each bar has the sea
+        on one side and the lake on the other."""
+        neck = self.only_neck(self.twice_joined(0.4, 0.4))
+        self.assertEqual(neck.lake_sides, 1)
+        self.assertTrue(neck.lake)
+        self.assertIn("a lake on one side", str(neck))
+
+    def test_a_strip_between_two_lakes_counts_both(self):
+        """Measured on the raster directly: a land strip with a lake either
+        side, inside land, inside the sea margin."""
+        from types import SimpleNamespace
+        from lib.LIB_stress_points import _lake_labels, _lake_sides
+        land = np.zeros((30, 40), dtype=bool)
+        land[3:27, 3:37] = True                 # the piece, sea all round
+        land[8:22, 8:18] = False                # a lake west of the strip
+        land[8:22, 22:32] = False               # and one east of it
+        grid = SimpleNamespace(transform=Affine(1.0, 0, 0, 0, -1.0, 30.0),
+                               shape=land.shape, land=land)
+        water_lab, sea = _lake_labels(land)
+        # Across the strip (columns 18..21) at row 15: y = 30 - 15.5.
+        across = LineString([(18.0, 14.5), (22.0, 14.5)])
+        self.assertEqual(_lake_sides(across, grid, water_lab, sea), 2)
+        # Across the piece's outer rim (columns 3..7) at the same row: the
+        # sea to the west, the first lake to the east.
+        rim = LineString([(3.0, 14.5), (8.0, 14.5)])
+        self.assertEqual(_lake_sides(rim, grid, water_lab, sea), 1)
+
+
 class TestTheLoad(StressTestCase):
 
     def test_the_load_is_the_whole_end_not_what_outranks_the_throat(self):

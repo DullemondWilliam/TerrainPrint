@@ -568,10 +568,14 @@ physics, in one place.
    raster is not. Recommend keeping them apart: `thin_features` is vector and
    exact and must stay so; this lib is raster by nature. Revisit only if a third
    caller wants the field.
-5. **Lakes.** A neck between two lakes is a real neck, and nothing special is
+5. **Lakes — done.** A neck between two lakes is a real neck, and nothing special is
    needed to find it — a lake is a hole, and the distance transform sees its shore
    like any other. But the report should probably say when a neck's water is
    interior, because widening it means filling a lake, which is a different edit.
+   *Built:* each `Neck` has `lake_sides` (0, 1 or 2) and `lake`, found from the
+   raster by labelling the water (any that misses the grid's sea margin is a lake)
+   and walking off each end of the throat bar. `str(neck)` and the island
+   editor's status line say so.
 6. **Province viewer integration — done, then superseded.** `UI_province_viewer`
    grew a **Show stress** layer beside *Show thin* (§11). The viewer has since
    been removed, and `UI_island_editor`, which is what the incremental path is

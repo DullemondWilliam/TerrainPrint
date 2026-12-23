@@ -452,14 +452,26 @@ class Neck:
     #: object having to carry a grid-sized array per neck.
     branch_step: int = 0
     branch_seed: int = -1
+    #: How many sides of the throat (0, 1 or 2) face a lake -- water the piece
+    #: encloses -- rather than the sea.  Widening such a neck means filling or
+    #: shrinking the lake, which is a different edit from adding land at a coast.
+    lake_sides: int = 0
 
     @property
     def at_risk(self) -> bool:
         return self.severity >= 1.0
 
+    @property
+    def lake(self) -> bool:
+        """At least one side of the throat is a lake, not the sea."""
+        return self.lake_sides > 0
+
     def __str__(self) -> str:
+        water = {0: "", 1: ", a lake on one side",
+                 2: ", lakes on both sides"}[self.lake_sides]
         return (f"{self.throat_mm:.2f} mm holding {self.load_mm2:.0f} mm2 "
-                f"(wants {self.needed_mm:.2f} mm, severity {self.severity:.2f})")
+                f"(wants {self.needed_mm:.2f} mm, severity {self.severity:.2f})"
+                f"{water}")
 
 
 @dataclass
@@ -1007,6 +1019,49 @@ def _throat_bar(flat, throat_mm, grid, params: StressParams):
                        (x + dx * half, y + dy * half)])
 
 
+def _lake_labels(land):
+    """The water as labelled pieces, and which labels are lakes.
+
+    The grid has a margin of sea all round (``margin_mm``), so the sea is the
+    water that reaches the grid's edge; any water that does not is enclosed by
+    the piece, which is to say a lake.
+    """
+    water_lab, _ = ndimage.label(~land, structure=STRUCT)
+    edge = np.concatenate([water_lab[0], water_lab[-1],
+                           water_lab[:, 0], water_lab[:, -1]])
+    sea = set(np.unique(edge[edge > 0]).tolist())
+    return water_lab, sea
+
+
+def _lake_sides(throat, grid, water_lab, sea) -> int:
+    """How many ends of a throat bar look out on a lake rather than the sea.
+
+    Walks outward from each end of the bar, along it, until it meets water --
+    a few pixels at most, since the bar spans the land between two shores.
+    """
+    (x0, y0), (x1, y1) = throat.coords[0], throat.coords[-1]
+    length = math.hypot(x1 - x0, y1 - y0)
+    if length == 0:
+        return 0
+    ux, uy = (x1 - x0) / length, (y1 - y0) / length
+    pixel_m = abs(grid.transform.a)
+    inverse = ~grid.transform
+    lakes = 0
+    for (x, y), sign in (((x0, y0), -1.0), ((x1, y1), 1.0)):
+        for k in range(0, 13):                  # out to 6 pixels past the end
+            px = x + sign * ux * k * 0.5 * pixel_m
+            py = y + sign * uy * k * 0.5 * pixel_m
+            col, row = inverse @ (px, py)
+            r, c = int(math.floor(row)), int(math.floor(col))
+            if not (0 <= r < grid.shape[0] and 0 <= c < grid.shape[1]):
+                break                           # off the grid: open sea
+            label = water_lab[r, c]
+            if label:
+                lakes += label not in sea
+                break
+    return lakes
+
+
 def _region_mask(flat, step, grid, params: StressParams):
     """The narrow blob around a throat, as a mask on a crop, and its box.
 
@@ -1388,6 +1443,10 @@ def _score(events, grid, params: StressParams):
             other_mm2=other_mm2, lever_mm=lever_mm,
             needed_mm=needed, severity=severity, severed=severed,
             branch_step=step, branch_seed=int(seed_pixel)))
+    if necks:
+        water_lab, sea = _lake_labels(grid.land)
+        for neck in necks:
+            neck.lake_sides = _lake_sides(neck.throat, grid, water_lab, sea)
     necks.sort(key=lambda n: -n.severity)
     return necks
 
