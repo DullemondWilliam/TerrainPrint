@@ -19,8 +19,8 @@ it rests on is proven by measurement, not assumed.
 > removed in commit `511e2f0` along with its tests, including
 > `tests/test_province_viewer_stress.py`. The stress layer now lives in
 > `UI_island_editor`'s side panel, which uses `restress`, the incremental path
-> this lib was built for. `docs/USING_STRESS_POINTS.md` (§9, step 6) was never
-> written: the module docstring is the user-facing reference.
+> this lib was built for. `docs/USING_STRESS_POINTS.md` (§9, step 6) is now
+> written: [USING_STRESS_POINTS.md](USING_STRESS_POINTS.md).
 >
 > Every number below was measured by prototype against the cleaned GeoJSON in
 > `Data/JSonProvinces-Cleaned/` at 1:8,000,000, not estimated — the measurements

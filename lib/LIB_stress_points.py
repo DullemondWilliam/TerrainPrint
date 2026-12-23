@@ -126,18 +126,20 @@ the raster, joins discarded for having no single spanning edge, the two sides
 meeting along a *run* or through a third piece, and a lever arm left pointing at
 the side the cut threw away.  ``TestTheTilingIsNotInTheAnswer`` holds all four.
 
-**It is not yet true of a real coastline**, and neither end of the range can be
-trusted.  Neck counts at 128 / 256 / 512 / one tile: Nova Scotia 2 / 2 / 2 / 2,
-British Columbia 5 / 4 / 4 / 4, Newfoundland 2 / 2 / 3 / 3, Nunavut
-14 / 13 / 12 / 12.  The counts settling as the tiles grow looks like convergence
-on the truth and **is not**: a 2 mm bar between two 36 mm² squares, a neck by
-inspection, is found at 128 and lost at 256 and above.  Small tiles over-report
-on one coast; large ones drop wide necks outright.
+**On a real coastline it once was not**: British Columbia's count moved with
+the tile size, and a 2 mm bar between two 36 mm² squares was lost whenever the
+whole grid fell in one tile.  The cause was not the tile summary but the two
+places its output was used before any cutting: the pre-filter's "upper bound"
+on a side's mass was the sum of its nodes, which is not one (a branch's fringe
+can sit in nodes that join later), and the twenty candidates were ranked on the
+same sum.  The bound is now the whole land mass less the other side, and the
+ranking is on standing mass.  British Columbia and Newfoundland now report the
+same count at every tile size from 16 cells to one tile, and the dumbbell is
+found at all of them (docs/PLANNING_STRESS_POINTS.md, section 14).
 
-So the default stays at **128**, which is where every other number in this module
-was measured and which finds every neck in the synthetic fixtures.  The residue
-is in the tile summary rather than in the scoring, and closing it is the open end
-of this module: until it is closed, ``tile_px`` is not a knob to turn casually.
+The default stays at **128** all the same, because every severity recorded here
+was measured there, and one synthetic case, two equal necks around a lake,
+still works up a different one of the pair under one tile size.
 
 Three things that look right and are not
 ----------------------------------------
@@ -266,10 +268,9 @@ class StressParams:
     #: can be split across two events. At 0.05 mm British Columbia reports
     #: three necks where the pixel-by-pixel flood finds four.
     band_mm: float = _shipped("stress.band_mm")
-    #: The reuse unit -- and, until the tile summary is exact, a little bit of
-    #: an accuracy knob too. The answer settles as tiles grow and a single tile
-    #: has no boundaries at all, so the default is the smallest tile at which
-    #: all four test provinces have already settled. See the module docstring.
+    #: The reuse unit after an edit. The neck counts no longer depend on it,
+    #: but every recorded severity was measured at the default, so it stays
+    #: pinned there. See the module docstring.
     tile_px: int = _shipped("stress.tile_px")
     #: How much land has to hang on each side before a join is a neck at all.
     #: This is "two *larger* areas" in numbers.

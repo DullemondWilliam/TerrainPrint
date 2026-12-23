@@ -259,7 +259,8 @@ Down the right of the map are three checks of the province as it stands now:
   Below that it is sound; above it, it is at risk. **Show** is F7, and **Worst
   neck** (Shift+W) zooms to the most likely break. It updates by itself after
   every edit, so you can widen a neck with **Bridge** or the brush and watch
-  the colour come down.
+  the colour come down. [Stress points](USING_STRESS_POINTS.md) explains how
+  necks are found and how far to trust a severity.
 
 **Real Size** zooms the map to its printed size on your screen (see section 4).
 

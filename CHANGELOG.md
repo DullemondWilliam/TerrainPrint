@@ -32,6 +32,8 @@ tagged yet; `pyproject.toml` carries 0.1.0.
 - [Printing and Assembly](docs/PRINTING.md): what the pieces have been printed
   with, which way up, sizes and fit, how they go together, and what no print
   has recorded yet.
+- [Stress points](docs/USING_STRESS_POINTS.md): how necks are found, how to
+  read a severity, the library API and its settings, and how far to trust it.
 - A [documentation index](docs/README.md), this changelog and
   [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Linux.** The suite passes on Ubuntu 26.04 (WSL) and Debian, CI runs it on

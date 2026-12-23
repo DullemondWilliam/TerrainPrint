@@ -9,6 +9,7 @@ them.
 |---|---|
 | [Usage Guide](USAGE_GUIDE.md) | Setup, getting the elevation model, and the whole workflow from province files to STLs, step by step. Includes troubleshooting. |
 | [Printing and Assembly](PRINTING.md) | Printer settings, which way up, sizes and fit, and how the pieces go together. |
+| [Stress points](USING_STRESS_POINTS.md) | How the island editor finds the necks that will break, how to read a severity, and the library behind it. |
 | [Reference](REFERENCE.md) | Directory layout, settings files, file formats, coordinate systems and command-line tools. |
 
 ## Command-line tools
