@@ -46,7 +46,9 @@ are included, so the island editor works without it.
 ```
 
 The STLs land in `Data/STL`. The **[Usage Guide](docs/USAGE_GUIDE.md)** walks
-through the whole workflow step by step.
+through the whole workflow step by step, and
+**[Printing and Assembly](docs/PRINTING.md)** covers printing the pieces and
+putting the map together.
 
 ## Tools
 
@@ -100,6 +102,8 @@ alternative; see [USING_DEMTO3D.md](docs/USING_DEMTO3D.md).
   step, including [Troubleshooting](docs/USAGE_GUIDE.md#8-troubleshooting). The
   most common problem is `ModuleNotFoundError`, which means the requirements
   are not installed in the venv you are running.
+- [Printing and Assembly](docs/PRINTING.md): slicer settings, which way up,
+  sizes and fit, and how the pieces go together.
 - [Reference](docs/REFERENCE.md): directory structure, settings, file formats,
   coordinate systems and command-line tools.
 

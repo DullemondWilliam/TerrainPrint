@@ -336,6 +336,9 @@ built under different map-wide settings (scale, exaggeration, base, floor,
 spacing) will not meet its neighbours, so rebuild every piece after changing
 one of those.
 
+To print the pieces and put the map together, see
+[Printing and Assembly](PRINTING.md).
+
 ---
 
 ## 7. Settings
