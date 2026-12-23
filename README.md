@@ -16,15 +16,16 @@ is given in printed millimetres.
 
 ## Quick Start
 
-You need Python 3.10. The commands below are for Windows PowerShell, which is
-what the project is developed and tested on.
+You need Python 3.15 and Windows. TerrainPrint is developed and tested on
+Windows only, so the commands below are for PowerShell; macOS and Linux have
+never been tried.
 
 **1. Install**
 
 ```powershell
 git clone https://github.com/DullemondWilliam/TerrainPrint.git
 cd TerrainPrint
-py -3.10 -m venv .venv
+py -3.15 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 

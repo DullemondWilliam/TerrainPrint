@@ -19,11 +19,12 @@ given in printed millimetres.
 
 ## 1. Setup
 
-You need Python 3.10: the pinned requirements are not tested on anything newer.
+You need Python 3.15 on Windows: the pinned requirements are tested on that
+version only, and TerrainPrint has never been run on macOS or Linux.
 `py -0` lists the versions you have installed.
 
 ```powershell
-py -3.10 -m venv .venv
+py -3.15 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
