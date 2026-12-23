@@ -13,7 +13,7 @@ long way, because a simplification that quietly opens a crack is worse than no
 simplification at all.
 
 Nothing here reads ``Data/``; the real-province numbers are in the module
-docstring and in USING_SHARED_BORDER.md.
+docstring.
 """
 
 import json

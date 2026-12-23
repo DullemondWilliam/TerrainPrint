@@ -15,6 +15,13 @@ it rests on is proven by measurement, not assumed.
 > This document is kept as the reasoning behind the design; §10 records what the
 > build changed, and the built module's own docstring carries the final numbers.
 >
+> **Since then.** `UI_province_viewer`, which §6, §8 and §11 describe, was
+> removed in commit `511e2f0` along with its tests, including
+> `tests/test_province_viewer_stress.py`. The stress layer now lives in
+> `UI_island_editor`'s side panel, which uses `restress`, the incremental path
+> this lib was built for. `docs/USING_STRESS_POINTS.md` (§9, step 6) was never
+> written: the module docstring is the user-facing reference.
+>
 > Every number below was measured by prototype against the cleaned GeoJSON in
 > `Data/JSonProvinces-Cleaned/` at 1:8,000,000, not estimated — the measurements
 > are labelled where they appear, and the few figures that are derived rather
@@ -565,9 +572,10 @@ physics, in one place.
    needed to find it — a lake is a hole, and the distance transform sees its shore
    like any other. But the report should probably say when a neck's water is
    interior, because widening it means filling a lake, which is a different edit.
-6. **Province viewer integration — done.** `UI_province_viewer` grew a **Show
-   stress** layer beside *Show thin*; see §11. `UI_island_editor`, which is what
-   the incremental path is really built for, is still to come.
+6. **Province viewer integration — done, then superseded.** `UI_province_viewer`
+   grew a **Show stress** layer beside *Show thin* (§11). The viewer has since
+   been removed, and `UI_island_editor`, which is what the incremental path is
+   really built for, now draws the stress layer in its side panel.
 
 ---
 
@@ -665,6 +673,10 @@ inside.
 
 ## 11. The province viewer's layer
 
+> `UI_province_viewer` was removed in commit `511e2f0`. This section is kept
+> for the decisions it records; the stress layer now lives in
+> `UI_island_editor`.
+
 `UI_province_viewer` is where the printing verdict for the whole country lives,
 and *Show thin* was only ever half of it. **Show stress** is the other half, and
 the country-wide picture is the argument for it: eight rings across the eight
@@ -705,8 +717,9 @@ guard, and a test that presses it mid-run.
 
 The severity ramp is spelled out in both `UI_stress_points` and
 `UI_province_viewer`, because a harness is throwaway and a viewer is kept and
-neither should import the other. `tests/test_province_viewer_stress.py` holds the
-two copies in step.
+neither should import the other. `tests/test_province_viewer_stress.py` held the
+two copies in step, until the viewer was removed; `UI_island_editor` now holds
+the copy that pairs with the harness.
 
 
 ---
