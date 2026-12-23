@@ -19,6 +19,8 @@ tagged yet; `pyproject.toml` carries 0.1.0.
   clockwise). Its simplify may move a vertex by up to the tolerance
   (0.01 mm) instead of keeping only original vertices.
 - CI runs on Python 3.15.
+- The package is named `terrainprint` (was `3d-terrain`), and declares its
+  licence as an SPDX expression, as setuptools requires from February 2027.
 - Affine transforms compose and apply with `@`, as affine 3.0 asks, instead of
   the deprecated `*`.
 
