@@ -32,7 +32,7 @@ NODATA = -32767.0
 
 
 def _dem_transform():
-    return Affine.translation(*ORIGIN) * Affine.scale(RES, -RES)
+    return Affine.translation(*ORIGIN) @ Affine.scale(RES, -RES)
 
 
 def _write_dem(tmp_path, name="dem.tif", nodata=NODATA, hole=None, dtype="float32"):

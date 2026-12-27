@@ -19,11 +19,13 @@ given in printed millimetres.
 
 ## 1. Setup
 
-You need Python 3.10: the pinned requirements are not tested on anything newer.
-`py -0` lists the versions you have installed.
+You need Python 3.15: the pinned requirements are tested on that version only.
+TerrainPrint is developed on Windows; the commands below are for PowerShell,
+and `py -0` lists the Python versions you have installed. For Linux, see
+[On Linux](#on-linux) below. macOS has never been tried.
 
 ```powershell
-py -3.10 -m venv .venv
+py -3.15 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
@@ -32,6 +34,35 @@ Check that everything works by running the test suite. Run it with pytest;
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
+```
+
+### On Linux
+
+The full test suite passes on Ubuntu 26.04 (under WSL) and on Debian (the
+`python:3.15-slim` image), and CI runs it on Ubuntu as well as Windows. The
+editors themselves have only been run on Windows so far.
+
+Qt, OpenGL and Tk need some system libraries. On Ubuntu or Debian:
+
+```bash
+sudo apt-get install libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 \
+  libfontconfig1 libdbus-1-3 libxcb-cursor0 libtk8.6
+python3.15 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pytest -q
+```
+
+If your distribution has no Python 3.15 package,
+[uv](https://docs.astral.sh/uv/) can install one: `uv python install 3.15`.
+
+Without a display (a server, a container, CI), set
+`QT_QPA_PLATFORM=offscreen` for the Qt tests, and run the suite under
+`xvfb-run -a`: `ScreenRuler`'s tests use Tk, which has no offscreen mode. Or
+run the whole suite in Docker, with no setup at all:
+
+```bash
+docker build -f docker/Dockerfile.test -t terrainprint-test .
+docker run --rm terrainprint-test
 ```
 
 ## 2. The data
@@ -48,6 +79,61 @@ Check that everything works by running the test suite. Run it with pytest;
 The US states in `JSon-Provinces-Orig` (`US_*.geojson`) are there as
 **surrounding** regions: they shape the borders along the frontier but are
 never printed.
+
+### Getting the elevation model
+
+The DEM is the only input not in the repository. `Canada120m.tif` is Natural
+Resources Canada's **Medium Resolution Digital Elevation Model (MRDEM)**,
+downsampled from 30 m to 120 m pixels.
+
+| | |
+|---|---|
+| Dataset | [MRDEM, CanElevation Series](https://open.canada.ca/data/en/dataset/18752265-bda3-498c-a4ba-9dfe68cb98da) (open.canada.ca) |
+| Layer | **DTM**, the bare-earth terrain model. Not the DSM, which includes trees and buildings. |
+| File | `https://datacube-prod-data-public.s3.ca-central-1.amazonaws.com/store/elevation/mrdem/mrdem-30/mrdem-30-dtm.tif` |
+| CRS | EPSG:3979 (Canada Atlas Lambert), heights in metres (CGVD2013) |
+| Licence | [Open Government Licence – Canada](https://open.canada.ca/en/open-government-licence-canada) |
+
+The 30 m file is a Cloud-Optimized GeoTIFF that NRCan intends to be streamed,
+not downloaded. Both routes below read it over the network and write only the
+120 m result. They need GDAL, which comes with QGIS. On Windows, run the GDAL
+commands in the **OSGeo4W Shell** that QGIS installs.
+
+**In QGIS.** Choose **Layer ▸ Add Layer ▸ Add Raster Layer**, set **Source
+type** to **Protocol: HTTP(S), cloud, etc.**, and paste the file URL. Then choose
+**Raster ▸ Projections ▸ Warp (Reproject)** and set:
+
+- **Target CRS**: EPSG:3979, the same as the source;
+- **Resampling method**: Average;
+- **Output file resolution in target georeferenced units**: 120;
+- **Nodata value for output bands**: -32767;
+- **Reprojected**: save to `Data/Canada120m-Orig/Canada120m.tif`.
+
+**With GDAL.** The same thing in one command:
+
+```powershell
+gdalwarp -tr 120 120 -tap -r average -dstnodata -32767 -ot Float32 `
+  -co COMPRESS=DEFLATE -co TILED=YES -co BIGTIFF=YES `
+  /vsicurl/https://datacube-prod-data-public.s3.ca-central-1.amazonaws.com/store/elevation/mrdem/mrdem-30/mrdem-30-dtm.tif `
+  Data/Canada120m-Orig/Canada120m.tif
+```
+
+- `-tr 120 120` sets the 120 m pixel and `-tap` snaps the grid to multiples of it.
+- `-r average` averages each 4 × 4 block of 30 m pixels. This is the same
+  default the project uses when it resamples
+  ([why](USING_RASTER_REPROJECT.md#resampling-why-the-default-is-average)).
+- `-dstnodata -32767` is the nodata value the project's libraries expect.
+
+The terrain editor warps each province into the print CRS (EPSG:3347) as it
+crops it, so `Canada120m.tif` is all you need. If you also want the optional
+pre-warped copy, add `-t_srs EPSG:3347`. The result is large: the whole country
+at 120 m in EPSG:3347 is a 47,831 × 42,126 grid.
+
+```powershell
+gdalwarp -t_srs EPSG:3347 -tr 120 120 -tap -r average -dstnodata -32767 -ot Float32 `
+  -co COMPRESS=DEFLATE -co TILED=YES -co BIGTIFF=YES `
+  Data/Canada120m-Orig/Canada120m.tif Data/Canada120m-3347/Canada120m_3347.tif
+```
 
 ## 3. The workflow at a glance
 
@@ -150,6 +236,11 @@ than the nozzle, spits narrower than a line of plastic, necks of land that will
 snap when the piece is handled. The island editor is where you fix those, one
 province at a time.
 
+![The island editor with Nova Scotia open. Thin land is marked red along the coast, and the one neck at risk, at the Strait of Canso, is ringed.](images/island_editor.png)
+
+*Nova Scotia as imported, with **Printability** and **Stress** shown: red marks
+land under 1 mm wide, and the ring marks the one neck at risk of breaking.*
+
 ### Open and save
 
 - **Import GeoJSON …** (Ctrl+O) opens one province from
@@ -204,7 +295,8 @@ Down the right of the map are three checks of the province as it stands now:
   Below that it is sound; above it, it is at risk. **Show** is F7, and **Worst
   neck** (Shift+W) zooms to the most likely break. It updates by itself after
   every edit, so you can widen a neck with **Bridge** or the brush and watch
-  the colour come down.
+  the colour come down. [Stress points](USING_STRESS_POINTS.md) explains how
+  necks are found and how far to trust a severity.
 
 **Real Size** zooms the map to its printed size on your screen (see section 4).
 
@@ -226,6 +318,11 @@ the latest result of the tab you're on.
 
 ### Tab 1 · Import
 
+![The Import tab with New Brunswick, Nova Scotia and Prince Edward Island added to print, and Québec and Maine as surrounding regions.](images/terrain_editor_import.png)
+
+*Three Maritime provinces to print (red), with Québec and Maine around them
+(grey). No DEM is loaded yet: the Borders tab works without one.*
+
 - **Import GeoTIFF …** (Ctrl+O) opens the DEM. Only a small overview is read, so
   even the 7 GB national file opens in under a second. Use
   `Data/Canada120m-3347/Canada120m_3347.tif` if you have it: it is already in
@@ -240,6 +337,12 @@ the latest result of the tab you're on.
 
 This tab carves the **corridor** between the provinces (the space the border bar
 fills) and places the **connectors** that lock the bar to them.
+
+![The Borders tab after Define: a dark 2 mm corridor runs along New Brunswick's borders, with four green connectors reaching into the province.](images/terrain_editor_borders.png)
+
+*The same provinces after **Define**: the 2 mm corridor (dark grey) and four
+connectors (green). The report under the controls says what Define changed and
+dropped.*
 
 1. **Set the borders up.** These are the tolerances for coastlines and for
    shared borders, the seam clean-up, the corridor **Width**, **Enclaves** (bits
@@ -374,6 +477,9 @@ The `.frame.json` sidecar records the settings the piece was built with. A piece
 built under different map-wide settings (scale, exaggeration, base, floor,
 spacing) will not meet its neighbours, so rebuild every piece after changing
 one of those.
+
+To print the pieces and put the map together, see
+[Printing and Assembly](PRINTING.md).
 
 ---
 

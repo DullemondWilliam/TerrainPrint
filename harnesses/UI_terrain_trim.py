@@ -45,7 +45,7 @@ from shapely.affinity import affine_transform
 from shapely.geometry import box
 from vispy import scene
 
-from PySide6.QtCore import Qt, QObject, QThread, Signal
+from PySide6.QtCore import QObject, QThread, Signal
 from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox,
                                QFileDialog, QHBoxLayout, QLabel, QMainWindow,
                                QMessageBox, QProgressBar, QPushButton,

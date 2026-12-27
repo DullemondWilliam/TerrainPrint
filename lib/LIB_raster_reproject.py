@@ -396,7 +396,7 @@ def _output_grid(src, dst_crs, params):
     height = max(1, int(np.ceil((top - bottom) / res)))
     # Anchor at the top-left and grow right/down, so the requested origin is the
     # one the output actually has (ceil above may extend past `right`/`bottom`).
-    transform = Affine.translation(left, top) * Affine.scale(res, -res)
+    transform = Affine.translation(left, top) @ Affine.scale(res, -res)
     return _Grid(width, height, transform)
 
 

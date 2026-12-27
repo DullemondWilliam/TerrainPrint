@@ -13,15 +13,13 @@ long way, because a simplification that quietly opens a crack is worse than no
 simplification at all.
 
 Nothing here reads ``Data/``; the real-province numbers are in the module
-docstring and in USING_SHARED_BORDER.md.
+docstring.
 """
 
-import json
 
 import numpy as np
 import pytest
-from rasterio.crs import CRS
-from shapely.geometry import LineString, MultiLineString, Polygon, box
+from shapely.geometry import Polygon, box
 
 import geopandas as gpd
 
@@ -588,7 +586,7 @@ class TestIO:
         """
         a, b = _pair(_zigzag_seam())
         out_a, out_b = tmp_path / "a.geojson", tmp_path / "b.geojson"
-        res = simplify_shared_border(a, b, _params(), out_a, out_b)
+        simplify_shared_border(a, b, _params(), out_a, out_b)
         ga = gpd.read_file(out_a).geometry.iloc[0]
         gb = gpd.read_file(out_b).geometry.iloc[0]
 

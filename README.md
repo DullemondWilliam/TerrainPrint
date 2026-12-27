@@ -14,23 +14,31 @@ The map prints as separate pieces:
 Everything is built at one map scale (1:8,000,000 by default) and every setting
 is given in printed millimetres.
 
+![The terrain editor's Borders tab: the border corridor and its connectors carved between New Brunswick, Nova Scotia and Prince Edward Island.](docs/images/terrain_editor_borders.png)
+
 ## Quick Start
 
-You need Python 3.10. The commands below are for Windows PowerShell, which is
-what the project is developed and tested on.
+You need Python 3.15. TerrainPrint is developed on Windows, so the commands
+below are for PowerShell. The test suite also passes on Linux, and the
+[Usage Guide](docs/USAGE_GUIDE.md#on-linux) has the Linux commands. macOS has
+never been tried.
 
 **1. Install**
 
 ```powershell
 git clone https://github.com/DullemondWilliam/TerrainPrint.git
 cd TerrainPrint
-py -3.10 -m venv .venv
+py -3.15 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 **2. Add the elevation model.** The DEM is not in the repository (about 7 GB).
-Put it at `Data/Canada120m-Orig/Canada120m.tif`, or a copy already reprojected
-to EPSG:3347 at `Data/Canada120m-3347/Canada120m_3347.tif`. The province files
+It is NRCan's [MRDEM](https://open.canada.ca/data/en/dataset/18752265-bda3-498c-a4ba-9dfe68cb98da)
+terrain model, downsampled from 30 m to 120 m; the
+[Usage Guide](docs/USAGE_GUIDE.md#getting-the-elevation-model) gives the QGIS
+steps and the one `gdalwarp` command that make it. Put it at
+`Data/Canada120m-Orig/Canada120m.tif`, or a copy already reprojected to
+EPSG:3347 at `Data/Canada120m-3347/Canada120m_3347.tif`. The province files
 are included, so the island editor works without it.
 
 **3. Run the two editors, in this order**
@@ -41,7 +49,9 @@ are included, so the island editor works without it.
 ```
 
 The STLs land in `Data/STL`. The **[Usage Guide](docs/USAGE_GUIDE.md)** walks
-through the whole workflow step by step.
+through the whole workflow step by step, and
+**[Printing and Assembly](docs/PRINTING.md)** covers printing the pieces and
+putting the map together.
 
 ## Tools
 
@@ -92,10 +102,15 @@ alternative; see [USING_DEMTO3D.md](docs/USING_DEMTO3D.md).
 
 ## Documentation
 
+Every document is listed, by what it is for, in the
+**[documentation index](docs/README.md)**. The two to start with:
+
 - [Usage Guide](docs/USAGE_GUIDE.md): province files to printable STLs, step by
   step, including [Troubleshooting](docs/USAGE_GUIDE.md#8-troubleshooting). The
   most common problem is `ModuleNotFoundError`, which means the requirements
   are not installed in the venv you are running.
+- [Printing and Assembly](docs/PRINTING.md): slicer settings, which way up,
+  sizes and fit, and how the pieces go together.
 - [Reference](docs/REFERENCE.md): directory structure, settings, file formats,
   coordinate systems and command-line tools.
 
@@ -115,6 +130,9 @@ findings, see [Performance](docs/PERFORMANCE.md).
 ## Data Sources
 
 - Province boundaries: [SimpleMaps](https://simplemaps.com)
+- Elevation: [Medium Resolution Digital Elevation Model (MRDEM)](https://open.canada.ca/data/en/dataset/18752265-bda3-498c-a4ba-9dfe68cb98da),
+  Natural Resources Canada, under the
+  [Open Government Licence – Canada](https://open.canada.ca/en/open-government-licence-canada)
 - Natural Earth data: [Natural Earth](https://www.naturalearthdata.com)
 
 ## License

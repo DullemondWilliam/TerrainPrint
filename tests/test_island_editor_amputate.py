@@ -193,18 +193,25 @@ class TestTheReport:
         province.amputate()
         assert "nothing left under the width" in province.status.text()
 
-    def test_surviving_slivers_are_admitted(self, qtbot):
+    def test_surviving_slivers_are_admitted(self, qtbot, monkeypatch):
         """Sharp corners outlive the mitre bevel, and saying otherwise lies.
 
-        British Columbia keeps 131 of them. A report that claimed a perfect
+        British Columbia kept 131 of them. A report that claimed a perfect
         result would be wrong in the one direction that matters.
+
+        Whether a given shape leaves a sliver depends on the GEOS version
+        (the GEOS 3.14 in shapely 2.2 bevels the wedge this test once used
+        clean away), so the re-measurement is stubbed: this tests the
+        report, not GEOS.
         """
-        # A wedge sharp enough that the mitre bevel leaves a trace at its tip.
         wedge = Polygon([(10 * MM, 4 * MM), (30 * MM, 5 * MM),
                          (10 * MM, 6 * MM)])
         window = _editor(qtbot,
                          unary_union([box(0, 0, 10 * MM, 10 * MM), wedge]))
+        monkeypatch.setattr(
+            M, "thin_features",
+            lambda doc, params: M.ThinReport(patches=3, thin_area_mm2=0.12))
         window.amputate()
         text = window.status.text()
-        assert "sliver(s) left at sharp corners" in text
+        assert "3 sliver(s) left at sharp corners (0.12 mm²)" in text
         assert "nothing left under the width" not in text

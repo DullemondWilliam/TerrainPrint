@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=65.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "3d-terrain"
+name = "terrainprint"
 version = "0.1.0"
-description = "Convert Canadian province GeoJSON data to 3D STL terrain models"
+description = "Turn Canadian province boundaries and a national DEM into STL pieces that print and fit together as a relief map"
 readme = "README.md"
-requires-python = ">=3.10,<3.11"
-license = {file = "LICENSE"}
+requires-python = ">=3.15,<3.16"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     {name = "William Dullemond"},
 ]
@@ -24,28 +25,29 @@ keywords = [
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.15",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Topic :: Scientific/Engineering :: GIS",
 ]
 
 dependencies = [
-    "geopandas>=0.14.0",
-    "shapely>=2.0.0",
-    "pyproj>=3.6.0",
-    "fiona>=1.9.0",
-    "rasterio>=1.3.0",
-    "affine>=2.4.0",
-    "topojson>=1.10",
-    "trimesh>=4.0.0",
-    "manifold3d>=3.5.2",
-    "numpy>=1.24.0",
-    "scipy>=1.11.0",
-    "pandas>=2.1.0",
-    "matplotlib>=3.10.0",
-    "PySide6>=6.11.1",
-    "vispy>=0.16.2",
+    "geopandas>=1.2.0",
+    "shapely>=2.2.0",
+    "pyproj>=3.8.0",
+    "pyogrio>=0.13.0",
+    "rasterio>=1.5.0",
+    "affine>=3.0.0",
+    "topojson>=2.2",
+    "trimesh>=5.2.0",
+    "manifold3d>=4.0.0",
+    "numpy>=2.5.0",
+    "scipy>=1.18.0",
+    "pandas>=3.1.0",
+    "matplotlib>=3.11.0",
+    "PySide6>=6.12.1",
+    "vispy>=0.17.0",
 ]
 
 [project.optional-dependencies]
@@ -53,8 +55,8 @@ dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
     "pytest-qt>=4.5",
+    "ruff>=0.17",
     "black>=23.0",
-    "flake8>=6.0",
     "isort>=5.12",
     "mypy>=1.0",
 ]
@@ -64,7 +66,6 @@ packages = ["lib"]
 
 [tool.black]
 line-length = 100
-target-version = ['py310', 'py311', 'py312']
 include = '\.pyi?$'
 extend-exclude = '''
 /(
@@ -80,6 +81,16 @@ extend-exclude = '''
 )/
 '''
 
+[tool.ruff]
+line-length = 100
+extend-exclude = ["Data", "benchmarks/results"]
+
+[tool.ruff.lint]
+# Only the errors that are bugs or dead code: pyflakes (unused imports and
+# variables, undefined names, redefinitions) and syntax errors. Style is not
+# enforced; CI fails on these.
+select = ["F", "E9"]
+
 [tool.isort]
 profile = "black"
 line_length = 100
@@ -90,7 +101,7 @@ use_parentheses = true
 ensure_newline_before_comments = true
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.15"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false

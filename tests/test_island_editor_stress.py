@@ -203,6 +203,21 @@ class TestShowingTheLayer:
         assert "at risk" in said
         assert "measured from scratch" in said
         assert " s" in said
+        assert "lake" not in said        # the dumbbell's water is all sea
+
+    def test_a_neck_beside_a_lake_is_said_to_be(self, qtbot):
+        """Widening a neck on a lake means filling the lake, a different
+        edit from adding land at the coast, so the status line says which."""
+        lobe, gap = 10.0, 3.0
+        window = _editor(qtbot, unary_union([
+            box(0, 0, lobe * MM, lobe * MM),
+            box((lobe + gap) * MM, 0, (2 * lobe + gap) * MM, lobe * MM),
+            box(lobe * MM, 1.0 * MM, (lobe + gap) * MM, 1.2 * MM),
+            box(lobe * MM, 8.8 * MM, (lobe + gap) * MM, 9.0 * MM)]))
+        _show(window)
+        assert window._stress.necks
+        assert all(neck.lake for neck in window._stress.necks)
+        assert "beside a lake" in window.status.text()
 
 
 class TestItDoesNotGoStale:

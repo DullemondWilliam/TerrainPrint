@@ -9,7 +9,7 @@ Run with:  python -m pytest test_border_simplification.py -v
 import unittest
 import numpy as np
 import geopandas as gpd
-from shapely.geometry import box, LineString
+from shapely.geometry import box
 
 from lib.LIB_border_simplification import (
     _simplify_arc,

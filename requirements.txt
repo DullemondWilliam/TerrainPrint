@@ -1,32 +1,33 @@
 # Geospatial and GIS libraries
-geopandas==0.14.1
-shapely==2.0.2
-pyproj==3.6.1
-# geopandas reads and writes GeoJSON through fiona
-fiona==1.9.6
-rasterio==1.3.9
-affine==2.4.0
+geopandas==1.2.1
+shapely==2.2.0
+pyproj==3.8.0
+# geopandas reads and writes GeoJSON through pyogrio (fiona has no
+# Python 3.15 wheels, and geopandas 1.x no longer needs it)
+pyogrio==0.13.0
+rasterio==1.5.2
+affine==3.0.1
 
 # Topology-aware simplification (shared-border simplification via TopoJSON)
-topojson
+topojson==2.2
 
 # 3D model handling
-trimesh==4.0.1
+trimesh==5.2.6
 # Watertight booleans, extrusion and mesh simplification
-manifold3d==3.5.2
-numpy==1.24.3
-scipy==1.11.4
+manifold3d==4.0.0
+numpy==2.5.5
+scipy==1.18.1
 
 # Data processing
-pandas==2.1.4
-matplotlib
+pandas==3.1.2
+matplotlib==3.11.2
 
 # The editors and harnesses are Qt windows
-PySide6==6.11.1
+PySide6==6.12.1
 
 # GPU 3D mesh preview in the editors and harnesses (replaces matplotlib mplot3d)
-vispy==0.16.2
+vispy==0.17.0
 
 # Tests (pytest-qt runs the Qt UI tests)
-pytest==9.1.1
+pytest==9.2.0
 pytest-qt==4.5.0

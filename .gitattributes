@@ -9,3 +9,7 @@ Data/JSon-Provinces-Orig/** -text
 # working tree.
 *.py text
 *.md text
+
+# Built inside Linux, so always LF, whatever the checkout.
+docker/** text eol=lf
+.dockerignore text eol=lf

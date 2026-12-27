@@ -51,7 +51,7 @@ def _write_raster(tmp_path, name="src.tif", nodata=NODATA, hole=None,
     path = tmp_path / name
     with rasterio.open(path, "w", driver="GTiff", height=HEIGHT, width=WIDTH,
                        count=1, dtype=dtype, crs=crs, nodata=nodata,
-                       transform=Affine.translation(*ORIGIN) * Affine.scale(RES, -RES)) as ds:
+                       transform=Affine.translation(*ORIGIN) @ Affine.scale(RES, -RES)) as ds:
         ds.write(data, 1)
     return path
 
@@ -252,7 +252,7 @@ class TestNodata:
         data[80:120, 100:200] = -9999.0
         with rasterio.open(path, "w", driver="GTiff", height=HEIGHT, width=WIDTH,
                            count=1, dtype="float32", crs=SRC_CRS,
-                           transform=Affine.translation(*ORIGIN) * Affine.scale(RES, -RES)) as ds:
+                           transform=Affine.translation(*ORIGIN) @ Affine.scale(RES, -RES)) as ds:
             ds.write(data, 1)
 
         told = reproject_geotiff(path, DST_CRS, params=ReprojectParams(
@@ -280,7 +280,7 @@ class TestNodata:
         data = np.full((HEIGHT, WIDTH), 42.0, dtype="float32")
         with rasterio.open(path, "w", driver="GTiff", height=HEIGHT,
                            width=WIDTH, count=1, dtype="float32", crs=SRC_CRS,
-                           transform=Affine.translation(*ORIGIN) * Affine.scale(RES, -RES)) as ds:
+                           transform=Affine.translation(*ORIGIN) @ Affine.scale(RES, -RES)) as ds:
             ds.write(data, 1)
         result = reproject_geotiff(path, DST_CRS,
                                    params=ReprojectParams(dst_res_m=RES))
@@ -301,7 +301,7 @@ class TestResampling:
         path = tmp_path / "spike.tif"
         with rasterio.open(path, "w", driver="GTiff", height=HEIGHT, width=WIDTH,
                            count=1, dtype="float32", crs=SRC_CRS, nodata=NODATA,
-                           transform=Affine.translation(*ORIGIN) * Affine.scale(RES, -RES)) as ds:
+                           transform=Affine.translation(*ORIGIN) @ Affine.scale(RES, -RES)) as ds:
             ds.write(data, 1)
         return path
 
@@ -343,7 +343,7 @@ class TestDownsample:
         path = tmp_path / name
         with rasterio.open(path, "w", driver="GTiff", height=HEIGHT, width=WIDTH,
                            count=1, dtype="float32", crs=SRC_CRS, nodata=NODATA,
-                           transform=Affine.translation(*ORIGIN) * Affine.scale(RES, -RES)) as ds:
+                           transform=Affine.translation(*ORIGIN) @ Affine.scale(RES, -RES)) as ds:
             ds.write(data, 1)
         return path
 

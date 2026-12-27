@@ -10,7 +10,7 @@ import pytest
 import trimesh
 from shapely.geometry import box
 
-from lib.LIB_border_split import (MIN_PART_AREA_MM2, DEFAULT_BED_MM,
+from lib.LIB_border_split import (DEFAULT_BED_MM,
                                    split_to_bed)
 
 
@@ -140,7 +140,6 @@ class TestBedTurn:
         assert bed_turn(box(0, 0, 90, 4), 60.0) is None
 
     def test_it_takes_points_as_well(self):
-        import numpy as np
         from lib.LIB_border_split import bed_turn
         corners = np.array([[0, 0, 1], [78, 0, 1], [78, 4, 1], [0, 4, 1]])
         assert bed_turn(corners, 60.0) is not None

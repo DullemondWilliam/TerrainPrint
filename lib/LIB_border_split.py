@@ -28,9 +28,13 @@ about the footprint, not the height.
 Connectors
 ----------
 An STL carries only triangles, so this mesh-only splitter cannot see dovetail
-connectors and may cut through one (cf. FR-3.11).  The current
-``build_border_stl`` bar has no connectors, so that is moot here; a ``keepout``
-hook is reserved on :func:`split_to_bed` for a future connector-aware pass.
+connectors and may cut through one (cf. FR-3.11).  The terrain editor does not
+use it: the border bar is split where the user places splits
+(``LIB_border_bar.split_at``), which refuses a split through a connector.  Only
+the ``UI_border_split`` harness calls :func:`split_to_bed`, and ``bed_turn`` is
+what the rest of the project imports.  A connector-aware ``keepout`` was
+planned for this splitter and never built; it would be needed only if this were
+ever used on a bar with connectors.
 """
 
 import logging

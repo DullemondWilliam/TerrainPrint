@@ -42,7 +42,7 @@ def dem(tmp_path_factory):
     with rasterio.open(path, "w", driver="GTiff", width=cols, height=rows,
                        count=1, dtype="float32", crs="EPSG:3347",
                        nodata=-32767.0, transform=Affine.translation(x0, y0)
-                       * Affine.scale(RES, -RES)) as ds:
+                       @ Affine.scale(RES, -RES)) as ds:
         ds.write(data, 1)
     return path
 

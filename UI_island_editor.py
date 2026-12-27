@@ -2996,6 +2996,10 @@ class IslandEditor(QMainWindow):
         if unsevered:
             extra.append(f"{unsevered} load(s) are undercounts — the cut did "
                          "not part the sides")
+        lakeside = sum(1 for neck in report.necks if neck.lake)
+        if lakeside:
+            extra.append(f"{lakeside} beside a lake — widening means filling "
+                         "or shrinking it")
         tail = f" ({'; '.join(extra)})" if extra else ""
         return f"{report.verdict()} — {how} in {seconds:.2f} s{tail}"
 

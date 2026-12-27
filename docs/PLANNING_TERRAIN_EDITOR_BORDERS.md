@@ -210,7 +210,12 @@ crop's polygon mask *is* the trimmed province.
 
 ## 6. Open decisions
 
-2. **Printability of the seams.** Topology simplification is Douglas-Peucker
+2. **Printability of the seams — built as (c).** `topo_simplify_two_tolerances`
+   in `LIB_border_simplification` now runs `_condition_arc` on each internal
+   arc, driven by the `seam.*` settings (the Borders tab's seam clean-up). The
+   original framing follows.
+
+   Topology simplification is Douglas-Peucker
    only. It leaves the sub-nozzle zigzag and spikes that `LIB_shared_border`
    exists to remove. That lib was measured on Ontario/Québec: 54.5% of segments
    are under 0.4 mm. The options:
@@ -224,7 +229,16 @@ crop's polygon mask *is* the trimmed province.
    by construction, and its endpoints are the triple junctions, so they stay
    pinned for free. It is a lib change with its own tests, so it comes last in
    the build order.
-3. **Splitting through connectors.** *Recommendation:* implement the reserved
+3. **Splitting through connectors — resolved another way.** The bar is no
+   longer split for you. `LIB_border_bar.split_at` refuses a split placed
+   through a connector, and `LIB_connector_rules` marks a connector moved onto
+   a split red (`on_split`), and nothing is built while one is red.
+   `BarResult.lobes_cut` still counts any connector a split goes through, as a
+   check. The `keepout` for `LIB_border_split.split_to_bed` was never built;
+   only the `UI_border_split` harness uses that splitter. The original framing
+   follows.
+
+   *Recommendation:* implement the reserved
    `keepout` in `LIB_border_split` (cut planes nudged off any lobe) before the
    border pieces are saved. Until that is built, report how many lobes a cut
    crosses rather than saving silently.
@@ -304,6 +318,8 @@ the Assembly view needs that origin.
 **FR-3.11 is reported, not enforced.** With the Canada bar split to a 256 mm
 bed, 5 of the 296 connectors are cut by a split, and the status line says so.
 Decision 3 (a `keepout` in `LIB_border_split`) is what removes them.
+*Later:* splits became the user's to place, and a split or a connector that
+would cut one is refused (see decision 3), so this now holds by construction.
 
 **What a province with no seam gets.** Prince Edward Island touches nothing
 and gets no corridor. Nova Scotia's only seam, with New Brunswick, is shorter

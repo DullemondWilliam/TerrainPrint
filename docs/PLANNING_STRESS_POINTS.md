@@ -15,6 +15,13 @@ it rests on is proven by measurement, not assumed.
 > This document is kept as the reasoning behind the design; §10 records what the
 > build changed, and the built module's own docstring carries the final numbers.
 >
+> **Since then.** `UI_province_viewer`, which §6, §8 and §11 describe, was
+> removed in commit `511e2f0` along with its tests, including
+> `tests/test_province_viewer_stress.py`. The stress layer now lives in
+> `UI_island_editor`'s side panel, which uses `restress`, the incremental path
+> this lib was built for. `docs/USING_STRESS_POINTS.md` (§9, step 6) is now
+> written: [USING_STRESS_POINTS.md](USING_STRESS_POINTS.md).
+>
 > Every number below was measured by prototype against the cleaned GeoJSON in
 > `Data/JSonProvinces-Cleaned/` at 1:8,000,000, not estimated — the measurements
 > are labelled where they appear, and the few figures that are derived rather
@@ -561,13 +568,18 @@ physics, in one place.
    raster is not. Recommend keeping them apart: `thin_features` is vector and
    exact and must stay so; this lib is raster by nature. Revisit only if a third
    caller wants the field.
-5. **Lakes.** A neck between two lakes is a real neck, and nothing special is
+5. **Lakes — done.** A neck between two lakes is a real neck, and nothing special is
    needed to find it — a lake is a hole, and the distance transform sees its shore
    like any other. But the report should probably say when a neck's water is
    interior, because widening it means filling a lake, which is a different edit.
-6. **Province viewer integration — done.** `UI_province_viewer` grew a **Show
-   stress** layer beside *Show thin*; see §11. `UI_island_editor`, which is what
-   the incremental path is really built for, is still to come.
+   *Built:* each `Neck` has `lake_sides` (0, 1 or 2) and `lake`, found from the
+   raster by labelling the water (any that misses the grid's sea margin is a lake)
+   and walking off each end of the throat bar. `str(neck)` and the island
+   editor's status line say so.
+6. **Province viewer integration — done, then superseded.** `UI_province_viewer`
+   grew a **Show stress** layer beside *Show thin* (§11). The viewer has since
+   been removed, and `UI_island_editor`, which is what the incremental path is
+   really built for, now draws the stress layer in its side panel.
 
 ---
 
@@ -665,6 +677,10 @@ inside.
 
 ## 11. The province viewer's layer
 
+> `UI_province_viewer` was removed in commit `511e2f0`. This section is kept
+> for the decisions it records; the stress layer now lives in
+> `UI_island_editor`.
+
 `UI_province_viewer` is where the printing verdict for the whole country lives,
 and *Show thin* was only ever half of it. **Show stress** is the other half, and
 the country-wide picture is the argument for it: eight rings across the eight
@@ -705,8 +721,9 @@ guard, and a test that presses it mid-run.
 
 The severity ramp is spelled out in both `UI_stress_points` and
 `UI_province_viewer`, because a harness is throwaway and a viewer is kept and
-neither should import the other. `tests/test_province_viewer_stress.py` holds the
-two copies in step.
+neither should import the other. `tests/test_province_viewer_stress.py` held the
+two copies in step, until the viewer was removed; `UI_island_editor` now holds
+the copy that pairs with the harness.
 
 
 ---
@@ -803,3 +820,64 @@ not: it filters a measurement already made, the viewer has its own reason for it
 own floor (1.0, because a survey of thirteen provinces starts from the ones that
 will break), and sharing it would let one window's display filter silently
 retune the other's.
+
+
+---
+
+## 14. The residue was in the pre-filter and the ranking
+
+§12 left a residue "in the tile summary", and §13 a wide neck lost at large
+tiles. Both turned out to be the two places the descent's output was used
+before any cutting, not the summary itself.
+
+**The "upper bound" was not one.** The pre-filter dropped a join when either
+side's `a_upper` fell under `min_lobe_mm2`, and `a_upper` was the sum of the
+masses of the nodes standing on that side. A branch's narrow fringe can sit in
+nodes that join later, and which nodes those are depends on the tiling. For the
+2 mm dumbbell in one tile, the lighter side summed to 16.6 mm², under the 25 mm²
+floor, while the cut measures 26 mm², so the neck was dropped; at 128 the
+grouping happened to give 36.4. The bound is now the whole land mass of the
+connected piece less what stands on the other side, which cannot be exceeded
+whatever the tiling. The dumbbell is found at every tile size, one tile
+included, and `test_a_wide_neck_is_found_at_every_tile_size` holds it.
+
+**The ranking used the same sum.** Only `WORST_KEPT` (20) candidates are worked
+up into geometry, and a real province offers hundreds (Nova Scotia 223, British
+Columbia 498, Newfoundland 792, on the uncleaned files), so the order decides
+the answer. Three orders were measured across tiles of 16, 32, 64, 128, 256 and
+512 cells and one tile:
+
+| Ranked on | British Columbia | Newfoundland |
+|---|---|---|
+| the nodes' summed masses (before) | 3/4/4/4/3/3/3 | 2/2/3/2/2/3/3 |
+| the new sound bound | 0 everywhere | 0 everywhere |
+| the lighter side's standing mass | **3 everywhere** | **2 everywhere** |
+
+The sound bound cannot rank: on a large piece it is nearly the whole land for
+every join, and the twenty slots filled with joins that were not necks. The
+standing mass is the merge tree's own number, which §12 found the same at every
+tiling, so ranking on it takes the tiling out of the choice. Nova Scotia and
+the synthetic shapes are unchanged.
+
+§2 worried that it sorts a wide throat down on its missing fringe, and it does,
+a little: at 128 the old order found a fourth British Columbia neck, 2.78 mm
+holding 57 mm² (severity 0.16), which the new order leaves outside the twenty.
+The old order found it only at 32 to 128. What decides it is the cap, not the
+tiling. With the new ranking the counts are the same at every tile size for any
+cap, and raising the cap reports more of the sound, wide necks at no measured
+cost:
+
+| `WORST_KEPT` | British Columbia | Newfoundland | Time per run |
+|---|---|---|---|
+| 20 (shipped) | 3 | 2 | 10.3 s / 9.4 s |
+| 40 | 5 | 3 | 9.7 s / 9.1 s |
+| 80 | 5 | 4 | 9.5 s / 9.0 s |
+
+The cap stays at 20 for now: raising it changes what every window reports, and
+that is a decision about the display, not a fix.
+
+**What is still open.** `twice_joined(0.4, 0.4)`, two equal bars around a lake,
+reports severity 0.73 at a 64-cell tile and 0.90 elsewhere: with the two bars
+tied, which one is worked up still follows the tiling. The counts above are on
+the uncleaned province files, not the cleaned ones §12 measured, and
+`tile_px` stays at 128 because every recorded severity was measured there.

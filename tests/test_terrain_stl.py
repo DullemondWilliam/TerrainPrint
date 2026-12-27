@@ -63,7 +63,7 @@ def _write_dem(tmp_path, name="dem.tif", data=None, nodata=NODATA,
     with rasterio.open(path, "w", driver="GTiff", height=data.shape[0],
                        width=data.shape[1], count=1, dtype="float32", crs=crs,
                        nodata=nodata,
-                       transform=Affine.translation(*ORIGIN) * Affine.scale(res, -res)) as ds:
+                       transform=Affine.translation(*ORIGIN) @ Affine.scale(res, -res)) as ds:
         ds.write(data, 1)
     return path
 
@@ -208,6 +208,44 @@ class TestSurfaceSampler:
         # Halfway between the centres of columns 4 and 5: 450 m.
         x, y = west + 5.0 * RES, north - 5.5 * RES
         assert sample([x], [y])[0] == pytest.approx(450.0 * EXAG / MPM + BASE)
+
+    def test_matches_the_solid_between_its_vertices_on_rough_ground(
+            self, tmp_path):
+        """Off the vertices, on ground that is not a plane, the sampler is
+        the solid's own top: the ramp above is planar, where bilinear and
+        the mesh's triangles agree, so it could not see the difference."""
+        from matplotlib.tri import LinearTriInterpolator, Triangulation
+        dem = _write_dem(tmp_path, data=_rough())
+        res = terrain_to_stl(dem, params=_params())
+        rows, cols = _rough().shape
+        n = rows * cols
+        v, f = res.mesh.vertices, res.mesh.faces
+        top = f[(f < n).all(axis=1)]
+        surface = LinearTriInterpolator(Triangulation(v[:n, 0], v[:n, 1], top),
+                                        v[:n, 2])
+        rng = np.random.default_rng(7)
+        x_mm = rng.uniform(0.0, (cols - 1) * RES / MPM, 2000)
+        y_mm = rng.uniform(0.0, (rows - 1) * RES / MPM, 2000)
+        mesh_z = np.asarray(surface(x_mm, y_mm))
+        sampled = surface_sampler(dem, _params())(
+            res.origin_m[0] + x_mm * MPM, res.origin_m[1] + y_mm * MPM)
+        assert np.abs(sampled - mesh_z).max() < 1e-9
+
+    def test_one_cell_rise_follows_the_mesh_diagonal(self, tmp_path):
+        """The case PERFORMANCE.md recorded: one corner 8000 m up. The mesh
+        splits the cell along its top-right / bottom-left diagonal, so that
+        diagonal's midpoint is the mean of two corners at the base (2.0 mm),
+        where a bilinear blend of all four said 4.5 mm."""
+        data = np.array([[0, 0], [0, 8000]], dtype="float32")
+        sample = surface_sampler(_write_dem(tmp_path, data=data), _params())
+        west, north = ORIGIN
+        centre = (west + 1.0 * RES, north - 1.0 * RES)
+        assert sample([centre[0]], [centre[1]])[0] == pytest.approx(BASE)
+        # Three quarters of the way to the raised corner: inside the lower
+        # triangle, a quarter of a cell from each of its far edges.
+        x, y = west + 1.25 * RES, north - 1.25 * RES
+        raised = 8000.0 * EXAG / MPM
+        assert sample([x], [y])[0] == pytest.approx(BASE + 0.5 * raised)
 
     def test_off_the_raster_and_nodata_are_the_bare_base(self, tmp_path):
         data = _elevation()
@@ -535,7 +573,9 @@ def _vertical_gap(original, simplified):
     """How far, straight up or down, each of ``original``'s top vertices is
     from ``simplified``'s top surface."""
     from matplotlib.tri import LinearTriInterpolator, Triangulation
-    up = simplified.faces[simplified.face_normals[:, 2] > 1e-6]
+    # Not > 0: manifold3d 4.0's simplify can leave a wall a hair off
+    # vertical, and a wall face projected flat overlaps the top surface.
+    up = simplified.faces[simplified.face_normals[:, 2] > 0.05]
     v = simplified.vertices
     surface = LinearTriInterpolator(Triangulation(v[:, 0], v[:, 1], up),
                                     v[:, 2])
@@ -558,7 +598,9 @@ class TestSimplify:
         assert done.triangles < 0.8 * raw.triangles
         assert done.meshed_triangles == raw.triangles
         assert done.watertight
-        assert done.mesh.bounds == pytest.approx(raw.mesh.bounds, abs=1e-6)
+        # manifold3d 4.0 may move a vertex as it collapses an edge, so the
+        # footprint holds to the tolerance rather than exactly.
+        assert done.mesh.bounds == pytest.approx(raw.mesh.bounds, abs=0.01)
         assert done.volume_mm3 == pytest.approx(raw.volume_mm3, rel=1e-3)
         assert _vertical_gap(raw.mesh, done.mesh).max() <= 0.011
 

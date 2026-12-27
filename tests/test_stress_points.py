@@ -169,6 +169,44 @@ class TestWhatCountsAsANeck(StressTestCase):
         self.assertEqual(stress_points(self.dumbbell(2.0), low).necks, [])
 
 
+class TestLakes(StressTestCase):
+    """Which water a neck's throat looks out on: the sea, or a lake."""
+
+    def test_a_dumbbell_in_the_sea_has_no_lake(self):
+        neck = self.only_neck(self.dumbbell(0.4))
+        self.assertEqual(neck.lake_sides, 0)
+        self.assertFalse(neck.lake)
+        self.assertNotIn("lake", str(neck))
+
+    def test_a_bar_between_the_sea_and_a_lake_says_so(self):
+        """Two bars between two squares enclose a lake: each bar has the sea
+        on one side and the lake on the other."""
+        neck = self.only_neck(self.twice_joined(0.4, 0.4))
+        self.assertEqual(neck.lake_sides, 1)
+        self.assertTrue(neck.lake)
+        self.assertIn("a lake on one side", str(neck))
+
+    def test_a_strip_between_two_lakes_counts_both(self):
+        """Measured on the raster directly: a land strip with a lake either
+        side, inside land, inside the sea margin."""
+        from types import SimpleNamespace
+        from lib.LIB_stress_points import _lake_labels, _lake_sides
+        land = np.zeros((30, 40), dtype=bool)
+        land[3:27, 3:37] = True                 # the piece, sea all round
+        land[8:22, 8:18] = False                # a lake west of the strip
+        land[8:22, 22:32] = False               # and one east of it
+        grid = SimpleNamespace(transform=Affine(1.0, 0, 0, 0, -1.0, 30.0),
+                               shape=land.shape, land=land)
+        water_lab, sea = _lake_labels(land)
+        # Across the strip (columns 18..21) at row 15: y = 30 - 15.5.
+        across = LineString([(18.0, 14.5), (22.0, 14.5)])
+        self.assertEqual(_lake_sides(across, grid, water_lab, sea), 2)
+        # Across the piece's outer rim (columns 3..7) at the same row: the
+        # sea to the west, the first lake to the east.
+        rim = LineString([(3.0, 14.5), (8.0, 14.5)])
+        self.assertEqual(_lake_sides(rim, grid, water_lab, sea), 1)
+
+
 class TestTheLoad(StressTestCase):
 
     def test_the_load_is_the_whole_end_not_what_outranks_the_throat(self):
@@ -254,6 +292,22 @@ class TestTheTilingIsNotInTheAnswer(StressTestCase):
         self.assertTrue(report.measured)
         return [(round(n.severity, 6), round(n.throat_mm, 6),
                  round(n.load_mm2, 3), round(n.lever_mm, 3)) for n in report.necks]
+
+    def test_a_wide_neck_is_found_at_every_tile_size(self):
+        """A 2 mm bar between two 36 mm² squares, up to one tile for the lot.
+
+        It was lost whenever the whole grid fell in one tile: the pre-filter
+        dropped the join on the sum of the nodes' masses (16.6 mm², under the
+        25 mm² floor), though the cut measures 26 mm². The fringe of a branch
+        can sit in nodes that join later, so that sum was never an upper bound;
+        the bound now is the whole land mass less the other side.
+        """
+        wide = self.dumbbell(2.0)
+        answers = {tile: self._necks(wide, tile)
+                   for tile in self.TILES + (256, 100_000)}
+        for tile, necks in answers.items():
+            self.assertEqual(len(necks), 1, f"tile_px={tile}: {necks}")
+        self.assertEqual(len(set(map(tuple, answers.values()))), 1, answers)
 
     def test_a_dumbbell_reads_the_same_at_every_tile_size(self):
         for neck_mm in (0.2, 1.0):
@@ -386,13 +440,13 @@ class TestTheSettingsAreShared(StressTestCase):
             os.unlink(path)
 
     def test_the_tile_default_is_the_one_everything_was_measured_at(self):
-        """``tile_px`` is not yet a pure speed knob, so the default is pinned.
+        """The default every recorded number was measured at stays pinned.
 
-        Both ends of the range are wrong in different directions: small tiles
-        over-report on a ragged coast, and large ones drop wide necks outright --
-        a 2 mm bar between two 36 mm² squares is found at 128 and lost at 256.
-        The counts settling as tiles grow reads like convergence on the truth and
-        is not, which is exactly why this is a test and not a comment.
+        Large tiles once dropped wide necks outright -- a 2 mm bar between two
+        36 mm² squares was found at 128 and lost at 256, because the pre-filter's
+        "upper bound" was not one. That is fixed (see
+        ``test_a_wide_neck_is_found_at_every_tile_size``), but the severities
+        recorded in the docs were all measured at 128, so it stays.
         """
         self.assertEqual(StressParams().tile_px, 128)
         wide = self.dumbbell(2.0)

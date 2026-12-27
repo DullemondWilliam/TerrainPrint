@@ -126,18 +126,20 @@ the raster, joins discarded for having no single spanning edge, the two sides
 meeting along a *run* or through a third piece, and a lever arm left pointing at
 the side the cut threw away.  ``TestTheTilingIsNotInTheAnswer`` holds all four.
 
-**It is not yet true of a real coastline**, and neither end of the range can be
-trusted.  Neck counts at 128 / 256 / 512 / one tile: Nova Scotia 2 / 2 / 2 / 2,
-British Columbia 5 / 4 / 4 / 4, Newfoundland 2 / 2 / 3 / 3, Nunavut
-14 / 13 / 12 / 12.  The counts settling as the tiles grow looks like convergence
-on the truth and **is not**: a 2 mm bar between two 36 mm² squares, a neck by
-inspection, is found at 128 and lost at 256 and above.  Small tiles over-report
-on one coast; large ones drop wide necks outright.
+**On a real coastline it once was not**: British Columbia's count moved with
+the tile size, and a 2 mm bar between two 36 mm² squares was lost whenever the
+whole grid fell in one tile.  The cause was not the tile summary but the two
+places its output was used before any cutting: the pre-filter's "upper bound"
+on a side's mass was the sum of its nodes, which is not one (a branch's fringe
+can sit in nodes that join later), and the twenty candidates were ranked on the
+same sum.  The bound is now the whole land mass less the other side, and the
+ranking is on standing mass.  British Columbia and Newfoundland now report the
+same count at every tile size from 16 cells to one tile, and the dumbbell is
+found at all of them (docs/PLANNING_STRESS_POINTS.md, section 14).
 
-So the default stays at **128**, which is where every other number in this module
-was measured and which finds every neck in the synthetic fixtures.  The residue
-is in the tile summary rather than in the scoring, and closing it is the open end
-of this module: until it is closed, ``tile_px`` is not a knob to turn casually.
+The default stays at **128** all the same, because every severity recorded here
+was measured there, and one synthetic case, two equal necks around a lake,
+still works up a different one of the pair under one tile size.
 
 Three things that look right and are not
 ----------------------------------------
@@ -266,10 +268,9 @@ class StressParams:
     #: can be split across two events. At 0.05 mm British Columbia reports
     #: three necks where the pixel-by-pixel flood finds four.
     band_mm: float = _shipped("stress.band_mm")
-    #: The reuse unit -- and, until the tile summary is exact, a little bit of
-    #: an accuracy knob too. The answer settles as tiles grow and a single tile
-    #: has no boundaries at all, so the default is the smallest tile at which
-    #: all four test provinces have already settled. See the module docstring.
+    #: The reuse unit after an edit. The neck counts no longer depend on it,
+    #: but every recorded severity was measured at the default, so it stays
+    #: pinned there. See the module docstring.
     tile_px: int = _shipped("stress.tile_px")
     #: How much land has to hang on each side before a join is a neck at all.
     #: This is "two *larger* areas" in numbers.
@@ -452,14 +453,26 @@ class Neck:
     #: object having to carry a grid-sized array per neck.
     branch_step: int = 0
     branch_seed: int = -1
+    #: How many sides of the throat (0, 1 or 2) face a lake -- water the piece
+    #: encloses -- rather than the sea.  Widening such a neck means filling or
+    #: shrinking the lake, which is a different edit from adding land at a coast.
+    lake_sides: int = 0
 
     @property
     def at_risk(self) -> bool:
         return self.severity >= 1.0
 
+    @property
+    def lake(self) -> bool:
+        """At least one side of the throat is a lake, not the sea."""
+        return self.lake_sides > 0
+
     def __str__(self) -> str:
+        water = {0: "", 1: ", a lake on one side",
+                 2: ", lakes on both sides"}[self.lake_sides]
         return (f"{self.throat_mm:.2f} mm holding {self.load_mm2:.0f} mm2 "
-                f"(wants {self.needed_mm:.2f} mm, severity {self.severity:.2f})")
+                f"(wants {self.needed_mm:.2f} mm, severity {self.severity:.2f})"
+                f"{water}")
 
 
 @dataclass
@@ -870,10 +883,13 @@ def _descend(profile, reps, edges, nnode, params: StressParams):
     Two masses come out of each join, and the difference matters.  ``a_mm2`` is
     what is *standing* at the throat -- everything wider than it -- which is a
     lower bound on the branch, because the branch's own coastal fringe is
-    narrower than the throat and has not arrived yet.  ``a_upper`` is every pixel
-    that ever drains into those nodes, which is an upper bound.  The join is
-    dropped here only when the **upper** bound is too small, so the pre-filter
-    cannot lose a neck; :func:`_score` then measures the truth by cutting, for
+    narrower than the throat and has not arrived yet.  ``a_upper`` is the whole
+    land mass the join lies in less what stands on the other side, which is an
+    upper bound whatever the tiling.  (It was once the sum of the nodes' own
+    masses, which is not: the fringe can sit in nodes that join later, and a 2 mm
+    bar between two 36 mm² squares was dropped whenever it fell in one tile.)
+    The join is dropped here only when the **upper** bound is too small, so the
+    pre-filter cannot lose a neck; :func:`_score` then measures the truth by cutting, for
     the handful of candidates worth the labelling.
 
     Dropping early is not merely tidier.  Nunavut makes some three thousand
@@ -893,15 +909,21 @@ def _descend(profile, reps, edges, nnode, params: StressParams):
                                 provs[order])
     ones = np.ones(rows.size)
     floor = params.min_lobe_mm2
+    # Each node's whole land mass: the component it ends up in once every edge
+    # is active.  Both sides of a join, and every fringe pixel either could
+    # ever claim, lie inside it -- which is what makes the bound below sound.
+    _, final_lab = csgraph.connected_components(
+        sparse.coo_matrix((ones, (rows, cols)), shape=(nnode, nnode)).tocsr(),
+        directed=False)
+    land_total = np.bincount(final_lab, weights=avail[:, 1])
     events = []
-    prev_lab = prev_area = prev_upper = prev_rep = None
+    prev_lab = prev_area = prev_rep = None
     for step in range(nbands, 0, -1):
         k = int(np.searchsorted(-steps, -step, side="right"))
         graph = sparse.coo_matrix((ones[:k], (rows[:k], cols[:k])),
                                   shape=(nnode, nnode)).tocsr()
         ncc, lab = csgraph.connected_components(graph, directed=False)
         area = np.bincount(lab, weights=avail[:, step], minlength=ncc)
-        upper = np.bincount(lab, weights=avail[:, 1], minlength=ncc)
         # One representative node per component, for seeding a branch.
         rep_of = np.full(ncc, -1, np.int64)
         rep_of[lab[::-1]] = np.arange(nnode)[::-1]
@@ -919,8 +941,13 @@ def _descend(profile, reps, edges, nnode, params: StressParams):
                     continue        # nothing joined here
                 members = old[s:e]
                 big = members[np.argsort(-prev_area[members])]
+                total = land_total[final_lab[prev_rep[big[0]]]]
                 for other in big[1:]:
-                    if min(prev_upper[big[0]], prev_upper[other]) < floor:
+                    # Sound bounds: one side holds at most the whole land mass
+                    # less what already stands on the other.
+                    a_up = total - prev_area[other]
+                    b_up = total - prev_area[big[0]]
+                    if min(a_up, b_up, total / 2.0) < floor:
                         continue    # nothing large enough is being held up
                     if found is None:
                         found = _meeting_places(rows[:k], cols[:k], provs[:k],
@@ -929,14 +956,14 @@ def _descend(profile, reps, edges, nnode, params: StressParams):
                         step=step,
                         a_mm2=float(prev_area[big[0]]),
                         b_mm2=float(prev_area[other]),
-                        a_upper=float(prev_upper[big[0]]),
-                        b_upper=float(prev_upper[other]),
+                        a_upper=float(a_up),
+                        b_upper=float(b_up),
                         a_node=int(prev_rep[big[0]]),
                         b_node=int(prev_rep[other]),
                         prov=found.get((min(big[0], other), max(big[0], other)),
                                        -1),
                     ))
-        prev_lab, prev_area, prev_upper, prev_rep = lab, area, upper, rep_of
+        prev_lab, prev_area, prev_rep = lab, area, rep_of
     return events
 
 
@@ -1005,6 +1032,49 @@ def _throat_bar(flat, throat_mm, grid, params: StressParams):
         dx, dy = 1.0, 0.0
     return LineString([(x - dx * half, y - dy * half),
                        (x + dx * half, y + dy * half)])
+
+
+def _lake_labels(land):
+    """The water as labelled pieces, and which labels are lakes.
+
+    The grid has a margin of sea all round (``margin_mm``), so the sea is the
+    water that reaches the grid's edge; any water that does not is enclosed by
+    the piece, which is to say a lake.
+    """
+    water_lab, _ = ndimage.label(~land, structure=STRUCT)
+    edge = np.concatenate([water_lab[0], water_lab[-1],
+                           water_lab[:, 0], water_lab[:, -1]])
+    sea = set(np.unique(edge[edge > 0]).tolist())
+    return water_lab, sea
+
+
+def _lake_sides(throat, grid, water_lab, sea) -> int:
+    """How many ends of a throat bar look out on a lake rather than the sea.
+
+    Walks outward from each end of the bar, along it, until it meets water --
+    a few pixels at most, since the bar spans the land between two shores.
+    """
+    (x0, y0), (x1, y1) = throat.coords[0], throat.coords[-1]
+    length = math.hypot(x1 - x0, y1 - y0)
+    if length == 0:
+        return 0
+    ux, uy = (x1 - x0) / length, (y1 - y0) / length
+    pixel_m = abs(grid.transform.a)
+    inverse = ~grid.transform
+    lakes = 0
+    for (x, y), sign in (((x0, y0), -1.0), ((x1, y1), 1.0)):
+        for k in range(0, 13):                  # out to 6 pixels past the end
+            px = x + sign * ux * k * 0.5 * pixel_m
+            py = y + sign * uy * k * 0.5 * pixel_m
+            col, row = inverse @ (px, py)
+            r, c = int(math.floor(row)), int(math.floor(col))
+            if not (0 <= r < grid.shape[0] and 0 <= c < grid.shape[1]):
+                break                           # off the grid: open sea
+            label = water_lab[r, c]
+            if label:
+                lakes += label not in sea
+                break
+    return lakes
 
 
 def _region_mask(flat, step, grid, params: StressParams):
@@ -1314,11 +1384,17 @@ def _score(events, grid, params: StressParams):
         ev["other_seed"] = ev["a_node"] if lighter else ev["b_node"]
         keep.append(ev)
 
-    # Rank on the *upper* bound over throat squared -- a monotone stand-in for
-    # severity -- so the candidates worked up into geometry are optimistically
-    # chosen.  Ranking on the standing mass instead would sort a wide throat
-    # down on its own missing fringe, which is the thing being corrected for.
-    keep.sort(key=lambda e: -min(e["a_upper"], e["b_upper"])
+    # Rank on the lighter side's *standing* mass over throat squared -- a
+    # monotone stand-in for severity -- to choose which WORST_KEPT candidates
+    # are worked up into geometry.  The standing mass is the merge tree's own
+    # number, so it does not depend on the tiling.  Ranking used to be on the
+    # sum of the nodes' masses, which does: British Columbia's count moved
+    # 3/4/4/4/3/3/3 and Newfoundland's 2/2/3/2/2/3/3 across tiles of 16 to 512
+    # cells and one tile, and both hold at 3 and 2 on standing mass.  The sound
+    # bounds the filter uses cannot rank: on a big piece they are nearly the
+    # whole land for every join, and ranked on them the twenty slots filled
+    # with joins that were not necks at all.
+    keep.sort(key=lambda e: -min(e["a_mm2"], e["b_mm2"])
               / max(params.mm_of_step(e["step"]), 1e-9) ** 2)
     # One labelling of the land, shared: it is what lets the far side of a cut
     # be had by subtraction instead of by a second search.
@@ -1388,6 +1464,10 @@ def _score(events, grid, params: StressParams):
             other_mm2=other_mm2, lever_mm=lever_mm,
             needed_mm=needed, severity=severity, severed=severed,
             branch_step=step, branch_seed=int(seed_pixel)))
+    if necks:
+        water_lab, sea = _lake_labels(grid.land)
+        for neck in necks:
+            neck.lake_sides = _lake_sides(neck.throat, grid, water_lab, sea)
     necks.sort(key=lambda n: -n.severity)
     return necks
 
