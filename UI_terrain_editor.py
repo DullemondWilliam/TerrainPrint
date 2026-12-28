@@ -1562,7 +1562,9 @@ class TerrainEditorTester(QMainWindow):
         self.chk_single.setToolTip(
             "Process All also writes everything.3mf: the whole map as one "
             "Bambu Studio project. Each province is on its own plate, a print "
-            "group is one plate, and the border pieces share the last ones.\n\n"
+            "group is one plate, and the border pieces share the last ones. "
+            "A province too big for the bed is parted between its islands "
+            "onto several.\n\n"
             "The provinces are coloured so that no two neighbours match, and "
             "the border bar has the darkest filament. With five filaments or "
             "more in the Bambu Settings … project the map uses up to four "
@@ -2688,7 +2690,7 @@ class TerrainEditorTester(QMainWindow):
         text += "."
         big = [p.name for p in made if not p.bed_fits]
         if big:
-            text += f" Too big for the bed: {', '.join(big)}."
+            text += f" Too big for the bed as one STL: {', '.join(big)}."
         if report.bar_too_big:
             text += (f" {report.bar_too_big} border piece(s) too big for "
                      "the bed -- add splits.")
@@ -2700,6 +2702,12 @@ class TerrainEditorTester(QMainWindow):
                      f"the provinces in {everything.colours} colours"
                      + (", one of them the border bar's too." if
                         everything.bar_shares else "."))
+            for name, count in everything.parted.items():
+                text += (f" {name} is on {count} plates there, parted "
+                         "between its islands.")
+            if everything.too_big:
+                text += (" Still sticking out over a plate there: "
+                         f"{', '.join(everything.too_big)}.")
         for p in report.failed:
             text += f" {p.name} FAILED: {p.error}"
         if report.bar_error:

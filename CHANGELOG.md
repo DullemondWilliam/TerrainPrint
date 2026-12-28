@@ -10,7 +10,9 @@ Notable changes to TerrainPrint. The format follows
 - **One 3MF for the whole map.** Tick **Also one 3MF** under **Process All** and it
   also writes `everything.3mf`, a Bambu Studio project with each province on its
   own plate. The provinces are coloured so that no two neighbours match, in at
-  most four colours, and the border bar has a filament to itself.
+  most four colours, and the border bar has a filament to itself. A province too
+  big for the bed, such as Nunavut, is parted between its islands onto as few
+  plates as they take.
 - **Whether the STLs still hold.** The project page, the STL tab and the list of
   projects say if a project has STLs, and if they are up to date, out of date or
   incomplete, with what has changed since. **Process All** now notes beside the

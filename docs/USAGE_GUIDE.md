@@ -503,6 +503,10 @@ Tick **Also one 3MF** under **Process All** and the run also writes
 `everything.3mf`, a Bambu Studio project of the whole map:
 
 - each province is on its own plate, turned to fit if it has to be;
+- a province too big for the bed goes on several plates, parted between its
+  islands. The islands on a plate keep their places relative to each other. Land
+  is never cut, so a single island bigger than the bed still sticks out, and the
+  run says so. The province's STL stays in one piece;
 - a print group is one model, so its provinces share a plate;
 - the loose border pieces are packed onto the last plates.
 

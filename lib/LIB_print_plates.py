@@ -3,7 +3,9 @@ LIB_print_plates.py
 
 The whole map as one Bambu Studio project, ``everything.3mf``: a plate for
 each province, then the border bar's loose pieces packed onto as few plates as
-they take.  A print group is one model, so it is one plate.
+they take.  A province too big for the bed is parted between its islands onto
+as few plates as they take; land is never cut.  A print group is one model, so
+it is one plate.
 
 The provinces are coloured as a map is, no two that share a border alike
 (``LIB_map_colours``), in the filaments of the project the settings are
@@ -15,12 +17,15 @@ Pure (no Qt).  ``LIB_print_all`` builds the solids and calls
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+import trimesh
+from scipy.spatial import ConvexHull
+from shapely.geometry import MultiPoint, box
 
-from lib.LIB_border_split import bed_turn
+from lib.LIB_border_split import BED_TURN_STEP_DEG, bed_turn
 from lib.LIB_map_colours import colour_map, neighbours
 from lib.LIB_print_group import (BORDER_COLOUR, BORDER_PART, PROVINCE_COLOURS,
                                  GroupPart, _to_group)
@@ -37,6 +42,8 @@ PIECE_GAP_MM = 5.0
 MAX_RESERVED = 0.25
 #: Provinces with no corridor between them meet within this (print-mm).
 TOUCH_MM = 0.5
+#: The directions islands are gathered onto plates along, in degrees.
+SWEEP_STEP_DEG = 15.0
 
 
 @dataclass
@@ -46,6 +53,10 @@ class EverythingPrint:
     plates: int = 0
     colours: int = 0              #: how many the provinces use
     bar_shares: bool = False      #: the bar is in one of the provinces' colours
+    #: Provinces parted between their islands -> how many plates each is on.
+    parted: dict = field(default_factory=dict)
+    #: Provinces with an island, or a mainland, that sticks out over its plate.
+    too_big: list = field(default_factory=list)
     error: str = ""
 
 
@@ -124,6 +135,77 @@ def _turn(parts, usable: float) -> float:
     return bed_turn(points, usable) or 0.0
 
 
+def _outline(points) -> np.ndarray:
+    """The corners of the convex hull of plan ``points``: all that fitting a
+    bed depends on."""
+    points = np.asarray(points, dtype=float)[:, :2]
+    return points[ConvexHull(points).vertices]
+
+
+def _clear_turn(outline, bed, usable: float, reserved=None) -> float | None:
+    """The angle, as :func:`bed_turn` means it, at which ``outline`` fits the
+    middle of the bed clear of ``reserved``, or None.  The least turn there is,
+    so the map stays the way up it can."""
+    angles = np.arange(0.0, 360.0, BED_TURN_STEP_DEG)
+    angles = angles[np.argsort(np.minimum(angles, 360 - angles), kind="stable")]
+    cos, sin = np.cos(np.radians(angles)), np.sin(np.radians(angles))
+    u = np.outer(cos, outline[:, 0]) + np.outer(sin, outline[:, 1])
+    v = np.outer(cos, outline[:, 1]) - np.outer(sin, outline[:, 0])
+    fits = np.flatnonzero(np.maximum(np.ptp(u, axis=1), np.ptp(v, axis=1))
+                          <= usable * (1 + 1e-9))
+    if reserved is None:
+        return float(angles[fits[0]]) if len(fits) else None
+    keep_out = box(*reserved)
+    for i in fits:
+        laid = np.column_stack([
+            side[i] - (side[i].min() + side[i].max()) / 2 + middle / 2
+            for side, middle in ((u, bed[0]), (v, bed[1]))])
+        if not MultiPoint(laid).convex_hull.intersects(keep_out):
+            return float(angles[i])
+    return None
+
+
+def part_islands(mesh, bed, usable: float, reserved=None) -> list:
+    """
+    ``mesh`` as the meshes to print one to a plate: itself if it fits the bed
+    or is all one piece, else its islands on as few plates as they take.
+
+    The islands on a plate stay as they lie on the map.  They are gathered in
+    order along a line across it, so the plates are neighbouring stretches of
+    the map; of the directions that need the fewest plates, the one with the
+    widest water between them.  An island too big by itself has its own plate.
+    """
+    if _clear_turn(_outline(mesh.vertices), bed, usable, reserved) is not None:
+        return [mesh]
+    islands = mesh.split(only_watertight=False)
+    if len(islands) < 2:
+        return [mesh]
+    outlines = [_outline(i.vertices) for i in islands]
+    best = None
+    for angle in np.arange(0.0, 360.0, SWEEP_STEP_DEG):
+        way = (math.cos(math.radians(angle)), math.sin(math.radians(angle)))
+        along = [o @ way for o in outlines]
+        lows, highs = [a.min() for a in along], [a.max() for a in along]
+        plates, held = [], None
+        for i in sorted(range(len(islands)), key=lambda i: lows[i] + highs[i]):
+            both = outlines[i] if held is None else _outline(
+                np.vstack((held, outlines[i])))
+            if held is None or _clear_turn(both, bed, usable, reserved) is None:
+                plates.append([])
+                both = outlines[i]
+            plates[-1].append(i)
+            held = both
+        water = min((min(lows[i] for i in after) - max(highs[i] for i in before)
+                     for before, after in zip(plates, plates[1:])), default=0.0)
+        score = (len(plates), -round(water, 3))
+        if best is None or score < best[0]:
+            best = score, plates
+    # Biggest first, so plate 1 is the mainland's.
+    parted = [trimesh.util.concatenate([islands[i] for i in plate])
+              for plate in best[1]]
+    return sorted(parted, key=lambda m: -m.area)
+
+
 def _place(item, x: float, y: float) -> PlateObject:
     """The object with its lowest corner at ``(x, y)`` on its plate."""
     placed, low, _ = item
@@ -131,8 +213,11 @@ def _place(item, x: float, y: float) -> PlateObject:
     return placed
 
 
-def _centred(name, parts, bed, usable: float) -> Plate:
-    item = _laid(name, parts, _turn(parts, usable))
+def _centred(name, parts, bed, usable: float, reserved=None) -> Plate:
+    angle = _clear_turn(_outline(np.vstack(
+        [np.asarray(p.mesh.vertices)[:, :2] for p in parts])),
+        bed, usable, reserved)
+    item = _laid(name, parts, _turn(parts, usable) if angle is None else angle)
     size = item[2]
     return Plate(name, [_place(item, (bed[0] - size[0]) / 2,
                                (bed[1] - size[1]) / 2)])
@@ -231,6 +316,7 @@ def write_everything(path, title: str, shapes: dict, solids: dict, groups,
                          "Studio to take its printer and filaments from.")
     bed = bed_size(project_settings)
     usable = min(bed) - 2 * margin_mm
+    reserved = reserved_area(project_settings, bed)
     # A little over the width: the corridor's sides are not quite parallel.
     borders, corners = neighbours(shapes, max(1.1 * reach_mm, TOUCH_MM) * mpm)
     for group in groups:                 # fused side by side, so told apart
@@ -244,7 +330,7 @@ def write_everything(path, title: str, shapes: dict, solids: dict, groups,
     def part(name, mesh, slot):
         return Part(name, mesh, slot, chosen.colours[slot])
 
-    plates, grouped = [], {}
+    plates, grouped, parted, too_big = [], {}, {}, []
     for index, group in enumerate(groups):
         members = [GroupPart(m, solids[m].mesh, solids[m].origin_m)
                    for m in group.members]
@@ -258,24 +344,32 @@ def write_everything(path, title: str, shapes: dict, solids: dict, groups,
     inside = {m for g in groups for m in g.members}
     for name in shapes:
         if name in grouped:
-            plates.append(_centred(*grouped[name], bed, usable))
+            plates.append(_centred(*grouped[name], bed, usable, reserved))
         elif name not in inside:
-            plates.append(_centred(name, [part(
-                name, solids[name].mesh, chosen.provinces[name])], bed, usable))
+            meshes = part_islands(solids[name].mesh, bed, usable, reserved)
+            if len(meshes) > 1:
+                parted[name] = len(meshes)
+            if any(bed_turn(m.vertices, usable) is None for m in meshes):
+                too_big.append(name)
+            for number, mesh in enumerate(meshes, start=1):
+                label = f"{name} {number}" if len(meshes) > 1 else name
+                plates.append(_centred(
+                    label, [part(label, mesh, chosen.provinces[name])],
+                    bed, usable, reserved))
     if bar is not None:
         items = []
         for mesh, file_name in zip(bar.pieces, bar.file_names()):
             parts = [part(Path(file_name).stem, mesh, chosen.bar)]
             items.append(_laid(parts[0].name, parts, _turn(parts, usable)))
-        plates += pack(items, bed, usable,
-                       reserved_area(project_settings, bed))
+        plates += pack(items, bed, usable, reserved)
     if len(plates) > MAX_PLATES:
         raise ValueError(f"The map takes {len(plates)} plates and Bambu Studio "
                          f"opens {MAX_PLATES} at most.")
     write_bambu_plates(path, plates, title, bed, project_settings)
     return EverythingPrint(Path(path), len(plates),
-                           len(set(chosen.provinces.values())), chosen.shares)
+                           len(set(chosen.provinces.values())), chosen.shares,
+                           parted, too_big)
 
 
 __all__ = ["EVERYTHING_NAME", "EverythingPrint", "bed_size",
-           "choose_filaments", "pack", "write_everything"]
+           "choose_filaments", "pack", "part_islands", "write_everything"]

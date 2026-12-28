@@ -235,6 +235,81 @@ class TestWriteEverything:
                                 project_settings=None)
 
 
+def islands(*places):
+    """One mesh of slabs, each ``(x, y, width, depth)``."""
+    out = []
+    for x, y, width, depth in places:
+        out.append(slab(width, depth))
+        out[-1].apply_translation((x, y, 0))
+    return trimesh.util.concatenate(out)
+
+
+class TestPartIslands:
+    BED = (256.0, 256.0)
+
+    def parted(self, mesh, reserved=None):
+        return PP.part_islands(mesh, self.BED, 236.0, reserved)
+
+    def test_one_that_fits_is_left_whole(self):
+        mesh = islands((0, 0, 100, 100), (120, 0, 50, 50))
+        assert self.parted(mesh) == [mesh]
+
+    def test_land_is_never_cut(self):
+        mesh = islands((0, 0, 300, 200))
+        assert self.parted(mesh) == [mesh]
+
+    def test_islands_go_on_the_fewest_plates_in_their_places(self):
+        # Like Nunavut: three that fit alone, and two of them together.
+        mesh = islands((0, 0, 160, 150), (170, 40, 70, 100), (90, 170, 98, 100),
+                       (165, 10, 3, 3))
+        parts = self.parted(mesh)
+        assert len(parts) == 2
+        assert sum(len(p.faces) for p in parts) == len(mesh.faces)
+        assert sum(p.volume for p in parts) == pytest.approx(mesh.volume)
+        before = {tuple(v) for v in np.round(mesh.vertices, 6)}
+        for p in parts:
+            assert PP.bed_turn(p.vertices, 236.0) is not None
+            assert {tuple(v) for v in np.round(p.vertices, 6)} <= before
+
+    def test_the_cut_goes_through_the_widest_water(self):
+        parts = self.parted(islands((0, 0, 100, 100), (105, 0, 100, 100),
+                                    (260, 0, 100, 100)))
+        assert [len(p.split()) for p in parts] == [2, 1]
+
+    def test_an_island_too_big_does_not_keep_the_rest(self):
+        parts = self.parted(islands((0, 0, 300, 230), (0, 240, 50, 50)))
+        assert [len(p.split()) for p in parts] == [1, 1]
+
+    def test_islands_keep_out_of_the_printers_own_corner(self):
+        mesh = islands((0, 0, 110, 236), (126, 0, 110, 236))
+        assert len(self.parted(mesh)) == 1
+        assert len(self.parted(mesh, (0, 0, 18, 28))) == 2
+
+    def test_the_plates_of_a_parted_province(self, tmp_path):
+        shapes = {"a": box(0, 0, 300, 100), "b": box(302, 0, 400, 98)}
+        solids = {"a": GroupPart("a", islands((0, 0, 140, 100), (160, 0, 140, 100)),
+                                 (0.0, 0.0)),
+                  "b": GroupPart("b", slab(98, 98), (302.0, 0.0))}
+        path = tmp_path / EVERYTHING_NAME
+        result = PP.write_everything(
+            path, "Map", shapes, solids, [], None, reach_mm=2.0, mpm=1.0,
+            margin_mm=10.0, project_settings=SETTINGS)
+        plates, _ = read(path)
+        assert list(plates) == ["a 1", "a 2", "b"]
+        assert result.parted == {"a": 2} and not result.too_big
+        assert plates["a 1"][0][1] == plates["a 2"][0][1] != plates["b"][0][1]
+        for objects in plates.values():
+            assert all(on_the_bed(*spot) for _, _, spot in objects)
+
+    def test_one_still_too_big_is_said(self, tmp_path):
+        result = PP.write_everything(
+            tmp_path / "x.3mf", "Map", {"a": box(0, 0, 300, 230)},
+            {"a": GroupPart("a", islands((0, 0, 300, 230)), (0.0, 0.0))}, [],
+            None, reach_mm=2.0, mpm=1.0, margin_mm=10.0,
+            project_settings=SETTINGS)
+        assert result.too_big == ["a"] and not result.parted
+
+
 class TestProcessAll:
     def run(self, dem, out, definition, tmp_path, **kw):          # noqa: F811
         return print_all(dem, out, kw.pop("provinces", dict(definition.targets)),
