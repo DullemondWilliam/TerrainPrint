@@ -33,6 +33,10 @@ Workflow
    is pressed. That defines them again on the new shapes and puts the work done
    by hand back; a connector that no longer fits is kept, in red.
 7. **Close Project** — back to the start page.
+
+**Back** and **Next**, above both pages, go through the same work in four phases:
+Inputs, Clean Up, Borders, STLs. Next waits until the phase is free of errors, and
+says beside it what is wrong. **Build STLs** and the STL tab wait for the same.
 """
 
 import logging
@@ -51,7 +55,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Patch
 from shapely.geometry import Point
 
-from PySide6.QtCore import QObject, QThread, Qt, Signal
+from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QGroupBox,
                                QHBoxLayout,
@@ -123,6 +127,19 @@ STL_NOTES = {NOT_BUILT: "no STLs", CURRENT: "● STLs up to date",
              UNKNOWN: "STLs built, not known if up to date"}
 #: The most lines the STLs readout needs before it is cut short.
 STL_LINES = 4
+#: The phases of the work, in order.
+INPUTS, CLEAN_UP, BORDERS, STLS = PHASES = range(1, 5)
+PHASE_NAMES = {INPUTS: "Inputs", CLEAN_UP: "Clean Up", BORDERS: "Borders",
+               STLS: "STLs"}
+PHASE_TIPS = {
+    INPUTS: "Choose the provinces, the regions around them and the GeoTIFF.",
+    CLEAN_UP: "Clean up each province's coastline and islands.",
+    BORDERS: "Define the borders, and place connectors and splits.",
+    STLS: "Build the pieces to print."}
+#: The terrain editor's own tabs.
+BORDERS_TAB, STL_TAB = 1, 2
+#: The most names a problem lists before it counts the rest.
+MAX_NAMED = 3
 NO_PROJECTS = "No projects yet. Press New Project to make one."
 SOME_PROJECTS = "Double-click a project to open it."
 #: How much darker a coloured button gets under the mouse, and pressed (percent).
@@ -230,6 +247,13 @@ def load_diff(original, cleaned, crs, cancelled=lambda: False):
     return diff_files(original, cleaned, crs)
 
 
+def _named(names) -> str:
+    """``names`` in a sentence, cut short after :data:`MAX_NAMED`."""
+    names = list(names)
+    more = len(names) - MAX_NAMED
+    return ", ".join(names[:MAX_NAMED]) + (f" and {more} more" if more > 0 else "")
+
+
 class Job(QObject):
     """Runs one function off the UI thread; given paths, never the window."""
 
@@ -267,6 +291,15 @@ class TerrainPrint(QMainWindow):
         self.terrain = None                # built on first use, one per project
         self._terrain_sources: dict = {}   # what the terrain page's shapes came from
         self._terrain_scale = None         # the print scale it was built at
+        self._terrain_geotiff = None       # …and the GeoTIFF it was given
+        self._terrain_changed: list = []   # inputs changed since its borders
+        self._unread: dict = {}            # files it could not read -> their time
+        self._project_phase = INPUTS       # which of its two the project page is on
+        self._stl_state = None
+        self._phase_timer = QTimer(self)   # many changes, one check
+        self._phase_timer.setSingleShot(True)
+        self._phase_timer.setInterval(0)
+        self._phase_timer.timeout.connect(self._sync_phases)
         self.layers = MapLayers()
         self.raster = None                 # the GeoTIFF's preview, once read
         self._raster_checked = True        # whether it has been held to the map
@@ -385,7 +418,8 @@ class TerrainPrint(QMainWindow):
             "Open the whole project in the terrain editor: cleaned provinces "
             "where there are any, the surrounding regions and the GeoTIFF. "
             "Its borders and STLs are saved in the project folder. This waits "
-            "for the GeoTIFF preview to finish.")
+            "for the files to be read, and until nothing is wrong with them: "
+            "see beside Next.")
         self._colour_button(self.btn_build, GO_COLOUR)
         self.btn_diff = QPushButton("Show Difference")
         self.btn_diff.setCheckable(True)
@@ -527,7 +561,15 @@ class TerrainPrint(QMainWindow):
         self.stack.addWidget(page)
         self.stack.addWidget(editor_page)
         self.stack.addWidget(self.terrain_page)
-        self.setCentralWidget(self.stack)
+        self.phase_bar = self._build_phase_bar()
+        whole = QWidget()
+        column = QVBoxLayout(whole)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self.phase_bar)
+        column.addWidget(self.stack, 1)
+        self.setCentralWidget(whole)
+        self.stack.currentChanged.connect(lambda *_: self._phase_timer.start())
         self.editor_page = editor_page
         self.project_page = page
 
@@ -549,6 +591,37 @@ class TerrainPrint(QMainWindow):
         self._sync_buttons()
         self._update_title()
         self._fill_projects()
+
+    def _build_phase_bar(self) -> QWidget:
+        """Back, the phases, what stands in the way, and Next."""
+        bar = QWidget()
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(8, 6, 8, 0)
+        row.setSpacing(4)
+        self.btn_phase_back = QPushButton("‹ Back")
+        self.btn_phase_back.clicked.connect(
+            lambda *_: self.go_to_phase(self.phase() - 1))
+        self.btn_phase_back.setShortcut(QKeySequence("Ctrl+PgUp"))
+        row.addWidget(self.btn_phase_back)
+        self.phase_buttons = {}
+        for phase, name in PHASE_NAMES.items():
+            button = self.phase_buttons[phase] = QPushButton(f"{phase} · {name}")
+            button.setCheckable(True)
+            button.clicked.connect(
+                lambda *_, phase=phase: self.go_to_phase(phase))
+            button.setShortcut(QKeySequence(f"Ctrl+{phase}"))
+            row.addWidget(button)
+        self.btn_phase_next = QPushButton("Next ›")
+        self.btn_phase_next.clicked.connect(
+            lambda *_: self.go_to_phase(self.phase() + 1))
+        self.btn_phase_next.setShortcut(QKeySequence("Ctrl+PgDown"))
+        self._colour_button(self.btn_phase_next, GO_COLOUR)
+        row.addWidget(self.btn_phase_next)
+        self.lbl_phase = QLabel()
+        self.lbl_phase.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                     QSizePolicy.Policy.Preferred)
+        row.addWidget(self.lbl_phase, 1)
+        return bar
 
     def _build_start_page(self) -> QWidget:
         """The projects, and the ways to start another."""
@@ -728,6 +801,8 @@ class TerrainPrint(QMainWindow):
         except Exception as exc:
             log.exception("STLs not checked")
             state = StlState(UNKNOWN, [f"The check failed: {exc}"])
+        self._stl_state = state
+        self._phase_timer.start()
         head = f"{STL_MARKS[state.state]} {state.headline()}"
         reasons = "\n".join(state.reasons)
         # The label holds the first reason or two; the tooltip has them all.
@@ -752,6 +827,187 @@ class TerrainPrint(QMainWindow):
         except Exception:              # the pieces are good all the same
             log.exception("The build was not noted")
 
+    # -- the phases ---------------------------------------------------------
+    def phase(self) -> int:
+        """The phase on screen."""
+        if self.terrain is not None \
+                and self.stack.currentWidget() is self.terrain_page:
+            return STLS if self.terrain.tabs.currentIndex() == STL_TAB else BORDERS
+        return self._project_phase
+
+    def phase_problems(self, phase: int) -> list:
+        """What has to be put right before leaving ``phase``."""
+        return {INPUTS: self._input_problems, CLEAN_UP: self._cleaned_problems,
+                BORDERS: self._border_problems, STLS: list}[phase]()
+
+    def _input_problems(self) -> list:
+        project = self.project
+        if not project.provinces:
+            return ["Choose the province files."]
+        gone = [p for p in [*project.provinces, *project.surrounding]
+                if not p.is_file()]
+        found = []
+        if gone:
+            found.append(f"Files not found: {_named(p.name for p in gone)}.")
+        # Each begins with the file's name; one gone is named already.
+        found += [f"Could not be read: {text}" for text in self.layers.problems
+                  if text.split(":")[0] not in {p.name for p in gone}]
+        if project.geotiff is None:
+            return found + ["Choose the GeoTIFF."]
+        if not project.geotiff.is_file():
+            return found + [f"GeoTIFF not found: {project.geotiff.name}."]
+        if self.raster is None:
+            if "raster" not in self._latest:
+                found.append(f"{project.geotiff.name} could not be read.")
+        elif outside := self._off_raster():
+            found.append(f"The GeoTIFF does not cover {_named(outside)}.")
+        return found
+
+    def _cleaned_problems(self) -> list:
+        self._unread = {path: stamp for path, stamp in self._unread.items()
+                        if path.is_file() and path.stat().st_mtime_ns == stamp}
+        return [f"Could not be read: {path.name}. Clean it up again."
+                for path in self._unread]
+
+    def _border_problems(self) -> list:
+        terrain = self.terrain
+        if terrain is None:
+            return ["Open the borders first."]
+        found = []
+        if self._terrain_changed:
+            found.append("Changed since these borders were made: "
+                         f"{_named(self._terrain_changed)}. "
+                         "Press Reload Provinces.")
+        made_at = self._borders_scale()
+        if made_at not in (None, self.scale_spin.value()):
+            found.append(f"The borders were made at 1:{grouped(int(made_at))}, "
+                         f"not 1:{grouped(self.scale_spin.value())}. "
+                         "Press Define.")
+        if terrain.raster_path is None:
+            found.append("Open the GeoTIFF on the Import tab.")
+        return found + terrain.border_problems()
+
+    def _waiting(self) -> str:
+        """What is still running that a phase cannot be left in the middle of."""
+        if self.terrain is not None and self.terrain.busy:
+            return "Wait for this run to finish."
+        if self._latest.keys() & {"map", "raster"}:
+            return "Reading the files …"
+        return ""
+
+    def _stopped_at(self, target: int) -> int | None:
+        """The first phase before ``target`` with something wrong, or None."""
+        return next((p for p in PHASES[:target - 1] if self.phase_problems(p)),
+                    None)
+
+    def go_to_phase(self, target: int) -> None:
+        """Show ``target``: always, going back; going on, only if every phase
+        before it is free of errors."""
+        if self.project is None or target not in PHASES:
+            return
+        if not self._waiting() and (target <= self.phase()
+                                    or self._stopped_at(min(target, BORDERS)) is None):
+            self._show_phase(target)
+        self._sync_phases()
+
+    def _show_phase(self, target: int) -> None:
+        on_terrain = self.stack.currentWidget() is self.terrain_page
+        if target < BORDERS:
+            if on_terrain:
+                self.leave_terrain()
+                if self.stack.currentWidget() is self.terrain_page:
+                    return                           # the borders did not save
+            self._project_phase = target
+            if target == CLEAN_UP:
+                self._select_uncleaned()
+            return
+        if not on_terrain:
+            self.build()
+            if self.stack.currentWidget() is not self.terrain_page:
+                return                               # a file would not read
+        # Going in may have shown that the provinces changed.
+        ready = target == STLS and not self.terrain.busy \
+            and not self._border_problems()
+        self.terrain.tabs.setTabEnabled(STL_TAB, ready)
+        self.terrain.tabs.setCurrentIndex(STL_TAB if ready else BORDERS_TAB)
+
+    def _select_uncleaned(self) -> None:
+        """Put the selection on a province still to clean, if it is not."""
+        raw = [i for i, source in enumerate(self.project.provinces)
+               if self.project.status(source) == RAW]
+        if raw and self.province_list.currentRow() not in raw:
+            self.province_list.setCurrentRow(raw[0])
+        self.province_list.setFocus()
+
+    def _phase_note(self, phase: int) -> str:
+        """What there is to do in a phase with nothing wrong in it."""
+        if phase == CLEAN_UP:
+            raw = sum(self.project.status(s) == RAW for s in self.project.provinces)
+            if raw:
+                return (f"{raw} of {len(self.project.provinces)} province(s) not "
+                        "cleaned. Clean them up, or go on with them as they are.")
+        if phase == STLS:
+            state = self._stl_state
+            if state is None or state.state == NOT_BUILT:
+                return "Press Process All to build the pieces."
+            if state.state != CURRENT:
+                return f"STLs: {state.headline()}. Press Process All."
+            return f"● STLs: {state.headline()}. All done."
+        return "● Ready for the next phase."
+
+    def _sync_phases(self) -> None:
+        """The phase bar, and every other way on, as the work stands."""
+        page = self.stack.currentWidget()
+        self.phase_bar.setVisible(self.project is not None and page in (
+            self.project_page, self.terrain_page))
+        if self.project is None:
+            self.btn_build.setEnabled(False)
+            return
+        phase, waiting = self.phase(), self._waiting()
+        found = {p: self.phase_problems(p) for p in PHASES}
+        stopped = next((p for p in PHASES if found[p]), STLS)
+        terrain = self.terrain
+        if terrain is not None and not terrain.busy:
+            if found[BORDERS] and terrain.tabs.currentIndex() == STL_TAB:
+                terrain.tabs.setCurrentIndex(BORDERS_TAB)
+                phase = self.phase()
+            terrain.tabs.setTabEnabled(STL_TAB, not found[BORDERS])
+        self.btn_build.setEnabled(not waiting and stopped >= BORDERS)
+
+        # An earlier phase can go wrong behind one: a file deleted, say.
+        at = min(stopped, phase)
+        problems = found[at]
+        if waiting:
+            text = tip = waiting
+        elif problems:
+            where = "" if at == phase else f"{PHASE_NAMES[at]}: "
+            text = f"⚠ {where}{problems[0]}"
+            if len(problems) > 1:
+                text += f" (+{len(problems) - 1} more)"
+            tip = "\n".join([f"To put right in {PHASE_NAMES[at]}:", *problems])
+        else:
+            text = tip = self._phase_note(phase)
+        self.lbl_phase.setText(text)
+        self.lbl_phase.setToolTip(tip)
+
+        def tell(button, tip):
+            button.setToolTip(tip)
+            IslandEditor._hint(button, button.shortcut())
+
+        for p, button in self.phase_buttons.items():
+            button.setChecked(p == phase)
+            button.setEnabled(p == phase or not waiting
+                              and (p < phase or p <= stopped))
+            tell(button, PHASE_TIPS[p])
+        self.btn_phase_back.setEnabled(not waiting and phase > INPUTS)
+        tell(self.btn_phase_back, "Go back a phase. Your work is kept.")
+        self.btn_phase_next.setEnabled(not waiting and phase < STLS
+                                       and stopped > phase)
+        tell(self.btn_phase_next,
+             "This is the last phase." if phase == STLS
+             else tip if waiting or problems
+             else f"Go on to {PHASE_NAMES[phase + 1]}.")
+
     # -- project and inputs -------------------------------------------------
     def _forget_project(self) -> None:
         """Drop what the window holds of a project; its work stops counting."""
@@ -763,6 +1019,9 @@ class TerrainPrint(QMainWindow):
         self.raster = None
         self.layers = MapLayers()
         self._framed = None
+        self._unread = {}
+        self._stl_state = None
+        self._project_phase = INPUTS
 
     def open_folder(self, folder) -> bool:
         """Open the project in ``folder``, making it one if need be."""
@@ -1140,14 +1399,18 @@ class TerrainPrint(QMainWindow):
         if self._raster_checked or self.raster is None or not self.layers.provinces:
             return
         self._raster_checked = True
-        left, right, bottom, top = self.raster.extent
-        if not any(g.bounds[0] < right and g.bounds[2] > left
-                   and g.bounds[1] < top and g.bounds[3] > bottom
-                   for g in self.layers.provinces.values()):
+        if len(self._off_raster()) == len(self.layers.provinces):
             QMessageBox.warning(
                 self, "GeoTIFF is elsewhere",
                 f"{self.project.geotiff.name} does not overlap any province. "
                 "Its coordinate system may be labelled wrongly.")
+
+    def _off_raster(self) -> list:
+        """The provinces that lie wholly off the GeoTIFF."""
+        left, right, bottom, top = self.raster.extent
+        return [name for name, g in self.layers.provinces.items()
+                if not (g.bounds[0] < right and g.bounds[2] > left
+                        and g.bounds[1] < top and g.bounds[3] > bottom)]
 
     # -- the map ------------------------------------------------------------
     def _on_province_changed(self, _row: int) -> None:
@@ -1447,6 +1710,8 @@ class TerrainPrint(QMainWindow):
     def _return_to_project(self) -> None:
         """Show the project page, and what the cleaning did."""
         self.stack.setCurrentWidget(self.project_page)
+        if self._stopped_at(CLEAN_UP) is None:
+            self._project_phase = CLEAN_UP
         self._fill_list()
         self._show_stls()
         self._sync_buttons()
@@ -1466,6 +1731,13 @@ class TerrainPrint(QMainWindow):
             self._open_terrain()
         elif self._changed_sources() and self.terrain.borders is None:
             self._read_provinces_again()       # no borders to ask about
+        elif self.project.geotiff != self._terrain_geotiff:
+            self._give_raster()                # chosen since the page opened
+        if self._unread:
+            self._close_terrain()              # it would build without them
+            self._project_phase = CLEAN_UP
+            self._sync_buttons()
+            return
         self.stack.setCurrentWidget(self.terrain_page)
         self._sync_terrain_bar()
         self._update_title()
@@ -1491,16 +1763,17 @@ class TerrainPrint(QMainWindow):
             terrain.map_title = self.project.folder.name
             terrain.printed.connect(self._on_printed)
             terrain.output_changed.connect(self._show_stls)
+            terrain.state_changed.connect(self._phase_timer.start)
+            terrain.tabs.currentChanged.connect(
+                lambda *_: self._phase_timer.start())
             self.terrain_column.addWidget(terrain, 1)
             targets, surrounding = self.project.build_files()
             terrain.add_regions(targets, "target")
             terrain.add_regions(surrounding, "surrounding")
-            geotiff = self.project.geotiff
-            if geotiff is not None and geotiff.is_file():
-                preview = self.raster
-                terrain.open_raster(geotiff, None if preview is None else
-                                    (self.project.work_crs, preview.values,
-                                     preview.extent))
+            self._unread = {
+                path: path.stat().st_mtime_ns for path in [*targets, *surrounding]
+                if path.stem not in terrain.region_paths}
+            self._give_raster()
             self._terrain_sources = hash_files([*targets, *surrounding])
             terrain.status.setText(
                 f"{len(targets)} province(s) and {len(surrounding)} surrounding "
@@ -1509,6 +1782,20 @@ class TerrainPrint(QMainWindow):
                 self._load_saved_borders()
         finally:
             QApplication.restoreOverrideCursor()
+
+    def _give_raster(self) -> None:
+        """Open the project's GeoTIFF on the terrain page, if there is one."""
+        geotiff = self._terrain_geotiff = self.project.geotiff
+        if geotiff is not None and geotiff.is_file():
+            preview = self.raster
+            self.terrain.open_raster(geotiff, None if preview is None else
+                                     (self.project.work_crs, preview.values,
+                                      preview.extent))
+
+    def _borders_scale(self):
+        """The print scale the terrain page's borders were made at, or None."""
+        borders = self.terrain.borders if self.terrain is not None else None
+        return getattr(getattr(borders, "settings", None), "scale", None)
 
     def _load_saved_borders(self) -> None:
         """Pick up the borders saved in the project, if there are any."""
@@ -1562,7 +1849,8 @@ class TerrainPrint(QMainWindow):
 
     def _sync_terrain_bar(self) -> None:
         """Say what the terrain page is built from, and if that has moved on."""
-        changed = self._changed_sources()
+        changed = self._terrain_changed = self._changed_sources()
+        self._phase_timer.start()
         self.btn_reload.setEnabled(bool(changed))
         if changed:
             self.lbl_terrain.setText(
@@ -1578,8 +1866,7 @@ class TerrainPrint(QMainWindow):
             notes.insert(0, "No GeoTIFF: choose one on the project page.")
         # Saved borders carry the scale they were made at, which wins over the
         # project's until they are defined again.
-        borders = self.terrain.borders if self.terrain is not None else None
-        made_at = getattr(getattr(borders, "settings", None), "scale", None)
+        made_at = self._borders_scale()
         if made_at is not None and made_at != self.scale_spin.value():
             notes.insert(0, f"These borders were made at 1:{grouped(int(made_at))} "
                             "and the project prints at "
@@ -1644,10 +1931,7 @@ class TerrainPrint(QMainWindow):
         if status != CLEANED and self.btn_diff.isChecked():
             self.btn_diff.setChecked(False)
         self.btn_diff.setEnabled(status == CLEANED)
-        # The page takes its map from the GeoTIFF preview, so it waits for it.
-        self.btn_build.setEnabled(self.project is not None
-                                  and bool(self.project.build_files()[0])
-                                  and "raster" not in self._latest)
+        self._sync_phases()                  # Build STLs among them
 
     def _update_title(self, *_) -> None:
         if self.project is None:

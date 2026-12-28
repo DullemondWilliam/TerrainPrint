@@ -812,6 +812,8 @@ class TerrainEditorTester(QMainWindow):
     #: What a build would read, or the folder it writes to, may have changed.
     #: Held back a moment, so a burst of changes is told once.
     output_changed = Signal()
+    #: The borders, or whether a worker is running, may have changed.
+    state_changed = Signal()
 
     def __init__(self, work_crs=EPSG_WORKING):
         """``work_crs`` is the metre CRS the map is worked and printed in."""
@@ -2417,6 +2419,7 @@ class TerrainEditorTester(QMainWindow):
             self.buf_spin.setValue(0.0)
             self.buf_spin.blockSignals(False)
         self.buf_spin.setEnabled(self.borders is None and not busy)
+        self.state_changed.emit()
 
     def save_borders(self) -> None:
         if self.borders is None:
@@ -2541,6 +2544,27 @@ class TerrainEditorTester(QMainWindow):
         return self.borders.province_lobes(self.province_combo.currentText())
 
     # -- stage 3: the border bar --------------------------------------------
+    def border_problems(self) -> list:
+        """What has to be put right in the borders before they can be built
+        and printed, a sentence each."""
+        d = self.borders
+        if d is None:
+            return ["Press Define."]
+        found = []
+        bad = self._invalid_lobes(d.kept_lobes())
+        if bad:
+            found.append(f"{bad} connector(s) are invalid (red): move, turn, "
+                         "resize or delete them.")
+        big = len(d.too_big())
+        if big:
+            found.append(f"{big} border piece(s) are too big for the bed "
+                         "(red): add splits.")
+        big = [d.groups[i].name for i in d.group_too_big()]
+        if big:
+            found.append(f"Too big for the bed: {', '.join(big)}. Take a "
+                         "province out of the group.")
+        return found
+
     def _invalid_lobes(self, lobes) -> int:
         """How many of ``lobes`` are red."""
         faults = dict(zip(map(id, self.borders.lobes), self.borders.faults()))
@@ -4241,7 +4265,9 @@ class TerrainEditorTester(QMainWindow):
         # underneath, so unlocking a group gives back what it had.
         for group in self._groups():
             group.setEnabled(not busy)
-        if not busy:      # re-apply the preconditions the blanket enable ignored
+        if busy:
+            self.state_changed.emit()
+        else:             # re-apply the preconditions the blanket enable ignored
             self.btn_run.setEnabled(
                 self.raster_path is not None and self.boundary is not None)
             self.btn_save.setEnabled(self.result is not None)

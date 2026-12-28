@@ -168,6 +168,19 @@ one to open it, press **New Project …** to make one in `Projects/`, or press
 **Open Folder …** to use a folder anywhere else, which then stays on the list.
 **Close Project** returns to the list.
 
+The bar along the top of a project takes you through the work in four phases:
+**1 · Inputs**, **2 · Clean Up**, **3 · Borders** and **4 · STLs**. **Next**
+(Ctrl+PgDown) goes on and **Back** (Ctrl+PgUp) returns; a phase's own button
+(Ctrl+1 to Ctrl+4) goes straight to it. You can always go back. You can go on only
+when nothing is wrong, and the bar says what to put right; point at it for the
+whole list. **Build STLs** and the **3 · STL** tab wait for the same.
+
+| Phase | What stops you |
+|---|---|
+| Inputs | No provinces or no GeoTIFF, a file that is missing or will not read, a province the GeoTIFF does not cover |
+| Clean Up | A cleaned file that will not read. A province not cleaned yet is pointed out, but does not stop you |
+| Borders | No borders defined, a province or the print scale changed since they were, a connector in red, a border piece or print group too big for the bed |
+
 In a project, choose the province files, the surrounding regions and the GeoTIFF.
 Select a province and press **Clean Up** to work on it in the island editor. **Save & Return** saves and comes back, and **Discard & Return** comes back without
 your unsaved edits. Either way the project shows the land removed and

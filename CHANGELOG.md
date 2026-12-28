@@ -7,6 +7,9 @@ Notable changes to TerrainPrint. The format follows
 
 ### Added
 
+- **Back and Next through the phases of a project**: Inputs, Clean Up, Borders,
+  STLs. You can go on only when nothing is wrong with the phase you are in, and the
+  bar says what to put right. **Build STLs** and the STL tab wait for the same.
 - **Maps of Norway.** **Projection**, in the Print box of the project page, sets
   the map projection a project is worked and printed in: Canada (EPSG:3347, as
   before) or Norway (EPSG:25833). It is kept with the project. Another projection
