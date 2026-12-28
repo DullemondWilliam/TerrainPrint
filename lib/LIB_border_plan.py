@@ -40,7 +40,8 @@ from lib.LIB_border_connectors import (CONNECTORS_NAME, ConnectorParams,
                                        _polys, _repair, _safe_union,
                                        generate_lobes, lobe_pose)
 from lib.LIB_border_regions import build_border_regions, shared_borderlines
-from lib.LIB_border_simplification import topo_simplify_two_tolerances
+from lib.LIB_border_simplification import (topo_simplify_two_tolerances,
+                                            weld_edges)
 from lib.LIB_border_split import bed_turn
 from lib.LIB_connector_rules import (_crowds, _near, _own_fault,
                                      _standing_lobes)
@@ -795,7 +796,8 @@ def define_borders(targets: dict, surrounding: dict,
                                                              "surrounding")
     frame = gpd.GeoDataFrame(
         {"name": names},
-        geometry=[targets.get(n, surrounding.get(n)) for n in names],
+        geometry=weld_edges([targets.get(n, surrounding.get(n))
+                             for n in names]),
         crs=EPSG_WORKING)
 
     simp, coastal, internal = topo_simplify_two_tolerances(

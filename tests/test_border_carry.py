@@ -226,3 +226,12 @@ class TestTheRest:
         assert new.groups == old.groups and report.groups_lost == 0
         new, report = redefine_borders({"W": W}, {"E": E}, S, old)
         assert not new.groups and report.groups_lost == 1
+
+
+def test_provinces_a_hair_apart_still_get_their_corridor():
+    """BC and the NWT, as cleaned: the same border to a few micrometres."""
+    west = box(-100 * MM, 0, 5e-6, 100 * MM)
+    east = box(0, 3e-6, 100 * MM, 100 * MM)
+    d = BP.define_borders({"W": west, "E": east}, {}, S)
+    assert d.border.area == pytest.approx(100 * S.width_mm * MM ** 2, rel=0.01)
+    assert on_side(d, "W") and on_side(d, "E")

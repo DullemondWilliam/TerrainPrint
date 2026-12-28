@@ -27,6 +27,11 @@ tagged yet; `pyproject.toml` carries 0.1.0.
 
 ### Added
 
+- **Provinces cleaned separately get their whole border bar.** Their shared
+  edges could differ by a few micrometres, and Define then saw no shared border
+  and left the corridor out: most of the NWT's borders with Alberta and
+  Saskatchewan, for instance. Edges within a metre on the ground now count as
+  one.
 - **Reload Provinces keeps the work done by hand.** The borders are defined
   again on the changed provinces, and connectors, splits, removed pieces,
   bridges and print groups go back where they still fit. A connector you placed
