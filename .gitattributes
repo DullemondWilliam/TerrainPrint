@@ -13,3 +13,6 @@ Data/JSon-Provinces-Orig/** -text
 # Built inside Linux, so always LF, whatever the checkout.
 docker/** text eol=lf
 .dockerignore text eol=lf
+
+*.ico binary
+*.svg text eol=lf

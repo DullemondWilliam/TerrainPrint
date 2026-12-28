@@ -7,6 +7,8 @@ Notable changes to TerrainPrint. The format follows
 
 ### Added
 
+- **An icon**, on TerrainPrint's windows and its taskbar button: a mountain in two
+  pieces joined by a dovetail. The drawings are in `assets/`.
 - **Printer settings on the Import tab.** **Bed width**, **Margin** and
   **Nozzle** could only be changed by editing a settings file. Changing one
   checks the border pieces and connectors against it straight away, without

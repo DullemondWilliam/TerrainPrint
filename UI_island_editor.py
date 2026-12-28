@@ -174,6 +174,7 @@ from PySide6.QtWidgets import (QApplication, QDoubleSpinBox, QFileDialog,
                                QProgressBar, QPushButton, QSizePolicy,
                                QSlider, QSpinBox, QVBoxLayout, QWidget)
 
+from lib.LIB_app_icon import set_app_icon
 from lib.LIB_app_log import start_logging
 from lib.LIB_island_bridges import (BridgeParams, apply_bridges,
                                     load_bridge_params,
@@ -3421,6 +3422,7 @@ class IslandEditor(QMainWindow):
 def main() -> int:
     start_logging("island_editor")
     app = QApplication(sys.argv)
+    set_app_icon(app)
     window = IslandEditor()
     window.show()
     return app.exec()

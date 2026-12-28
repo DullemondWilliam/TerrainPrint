@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGroupBox, QHBoxLayout
                                QProgressBar, QPushButton, QSizePolicy, QSpinBox,
                                QStackedWidget, QVBoxLayout, QWidget)
 
+from lib.LIB_app_icon import set_app_icon
 from lib.LIB_app_log import start_logging
 from lib.LIB_border_plan import read_borders
 from lib.LIB_island_merging import _polygons
@@ -1498,6 +1499,7 @@ class TerrainPrint(QMainWindow):
 def main() -> int:
     start_logging("terrainprint")
     app = QApplication(sys.argv)
+    set_app_icon(app)
     window = TerrainPrint()
     window.show()
     return app.exec()

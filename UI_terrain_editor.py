@@ -348,6 +348,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 
 # The Borders stage, the connector rules, the bar and the raster planning are
 # libraries; this file is the window over them.
+from lib.LIB_app_icon import set_app_icon
 from lib.LIB_app_log import start_logging
 from lib.LIB_background import (DEFAULT_LAND, Background, BackgroundError,
                                 load_background, place_picture, read_picture,
@@ -4547,6 +4548,7 @@ class TerrainEditorTester(QMainWindow):
 def main() -> int:
     start_logging("terrain_editor")
     app = QApplication(sys.argv)
+    set_app_icon(app)
     vispy.use(app="pyside6")          # before the window builds its scene
     window = TerrainEditorTester()
     window.show()

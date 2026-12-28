@@ -25,7 +25,9 @@ TerrainPrint/
 ├── logs/                              # Each window's log (not tracked)
 ├── docs/                              # Usage guide, tool guides, design notes
 ├── harnesses/                         # One inspection window per library
+├── assets/                            # The icon: its drawings and the .ico
 ├── lib/                               # The libraries, imported as lib.LIB_*
+│   ├── LIB_app_icon.py                # The icon on the windows and the taskbar button
 │   ├── LIB_app_log.py                 # Each window's log file
 │   ├── LIB_border_bar.py              # The border bar in its planned pieces: splits, build, colours
 │   ├── LIB_border_carry.py            # Hand edits put back when a province is reloaded
