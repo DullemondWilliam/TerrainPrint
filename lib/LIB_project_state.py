@@ -6,7 +6,7 @@ inputs it was made from.  New projects go in the repository's ``Projects``
 folder, though a project can live anywhere.
 
     <project>/
-        project.json        the inputs, by path, and the print scale
+        project.json        the inputs, by path, the scale and projection
         cleaned/            provinces saved by the island editor
         preview/            caches, safe to delete
         borders/            the saved borders, connectors and splits
@@ -29,7 +29,10 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pyproj import CRS
+
 from lib.LIB_background import BACKGROUND_NAME
+from lib.LIB_project_config import shipped as _shipped
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +44,14 @@ STL_DIR = "stl"
 #: Beside saved borders: the SHA-256 of each file they were built from.
 SOURCES_NAME = "sources.json"
 MANIFEST_VERSION = 1
+
+#: The projections offered for a map, by the country each is drawn for: the
+#: national mapping CRS, so north is up and the scale holds.  Any other metre
+#: CRS works too, written as ``crs`` in ``project.json``.
+PROJECTIONS = {
+    "EPSG:3347": "Canada",       # Statistics Canada Lambert
+    "EPSG:25833": "Norway",      # ETRS89 / UTM 33N, Kartverket's nationwide
+}
 
 #: What a province's status can be.
 RAW = "Raw"                 # no cleaned file yet
@@ -57,6 +68,19 @@ class ProjectError(Exception):
     """The folder cannot be used as a project; the message says why."""
 
 
+def _metre_crs(crs) -> str:
+    """``crs`` as text, or a :class:`ProjectError` if maps cannot be worked in it."""
+    try:
+        axes = CRS.from_user_input(crs)
+        usable = axes.is_projected and all(
+            axis.unit_conversion_factor == 1.0 for axis in axes.axis_info[:2])
+    except Exception as exc:
+        raise ProjectError(f"{crs} is not a projection: {exc}") from exc
+    if not usable:
+        raise ProjectError(f"{crs} is not a projection in metres.")
+    return str(crs)
+
+
 def _unique_by_stem(paths) -> list:
     """``paths`` as Paths, the last of any that share a stem winning."""
     return list({Path(p).stem: Path(p) for p in paths}.values())
@@ -71,6 +95,14 @@ class Project:
     geotiff: Path | None = None
     #: The map scale denominator (1 : scale), or None for the config's.
     scale: int | None = None
+    #: The projection the map is worked and printed in, or None for the
+    #: shipped one (``crs.working``).
+    crs: str | None = None
+
+    @property
+    def work_crs(self) -> str:
+        """The projection every region is worked in."""
+        return self.crs or _shipped("crs.working")
 
     @property
     def cleaned_dir(self) -> Path:
@@ -138,6 +170,11 @@ class Project:
         self.scale = None if scale is None else int(scale)
         self.save()
 
+    def set_crs(self, crs) -> None:
+        """Work the project in ``crs``; None goes back to the shipped one."""
+        self.crs = None if crs is None else _metre_crs(crs)
+        self.save()
+
     def save(self) -> None:
         """Write ``project.json``, whole or not at all."""
         data = {
@@ -148,6 +185,8 @@ class Project:
         }
         if self.scale is not None:
             data["scale"] = self.scale
+        if self.crs is not None:
+            data["crs"] = self.crs
         path = self.folder / MANIFEST_NAME
         temporary = path.with_suffix(".json.tmp")
         try:
@@ -208,7 +247,9 @@ def read_project(folder: Path) -> Project:
         project.geotiff = Path(data["geotiff"]) if data["geotiff"] else None
         scale = data.get("scale")     # absent from projects made before it
         project.scale = None if scale is None else int(scale)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        crs = data.get("crs")         # likewise
+        project.crs = None if crs is None else _metre_crs(crs)
+    except (OSError, ValueError, KeyError, TypeError, ProjectError) as exc:
         raise ProjectError(f"Cannot read {manifest}: {exc}") from exc
     return project
 

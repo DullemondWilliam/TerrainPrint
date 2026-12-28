@@ -316,19 +316,19 @@ def build_bar(definition: BorderDefinition, bed_mm=None,
 
 
 def bar_surface(raster, corridor, warp: ReprojectParams,
-                terrain: TerrainParams, warp_path):
+                terrain: TerrainParams, warp_path, crs=EPSG_WORKING):
     """
     The terrain's height over the corridor, for :func:`build_bar` to drape on.
 
-    The DEM is warped to the working CRS -- where the corridor is -- over the
+    The DEM is warped to ``crs`` -- where the corridor is -- over the
     corridor's extent, at the resolution and resampling the crop uses, then
     read through the solid's own elevation -> mm rule.  So the bar's top meets
     each solid at the height that solid has at the seam, whichever province's
     crop it came from.
     """
     pad = 2 * max(warp.dst_res_m, 1.0)
-    params = replace(warp, bounds=bounds_for(corridor, EPSG_WORKING, pad))
-    reproject_geotiff(raster, EPSG_WORKING, warp_path, params)
+    params = replace(warp, bounds=bounds_for(corridor, crs, pad))
+    reproject_geotiff(raster, crs, warp_path, params)
     return surface_sampler(warp_path, terrain)
 
 
@@ -343,7 +343,7 @@ def build_draped_bar(definition: BorderDefinition, raster, warp, terrain,
         x0, y0, x1, y1 = over.bounds
         over = box(x0 - reach, y0 - reach, x1 + reach, y1 + reach)
     return build_bar(definition, surface=bar_surface(
-        raster, over, warp, terrain, warp_path),
+        raster, over, warp, terrain, warp_path, definition.crs),
         simplify_mm=terrain.simplify_mm, overlap_mm=overlap_mm)
 
 

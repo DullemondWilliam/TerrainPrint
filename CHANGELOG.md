@@ -7,6 +7,10 @@ Notable changes to TerrainPrint. The format follows
 
 ### Added
 
+- **Maps of Norway.** **Projection**, in the Print box of the project page, sets
+  the map projection a project is worked and printed in: Canada (EPSG:3347, as
+  before) or Norway (EPSG:25833). It is kept with the project. Another projection
+  in metres can be written as `crs` in `project.json`.
 - **One 3MF for the whole map.** Tick **Also one 3MF** under **Process All** and it
   also writes `everything.3mf`, a Bambu Studio project with each province on its
   own plate. The provinces are coloured so that no two neighbours match, in at

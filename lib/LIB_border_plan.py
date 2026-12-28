@@ -49,7 +49,8 @@ from lib.LIB_project_config import build_params
 from lib.LIB_project_config import shipped as _shipped
 from lib.LIB_shared_border import _count_short, _count_spikes
 
-#: The working CRS every region is held in (``crs.working``, EPSG:3347).
+#: The working CRS regions are held in unless a project names its own
+#: (``crs.working``, EPSG:3347).
 EPSG_WORKING = _shipped("crs.working")
 
 #: The Borders settings, written beside a saved Borders folder so loading it
@@ -190,9 +191,9 @@ def _safe_name(name: str) -> str:
     return re.sub(r"[^\w.-]+", "_", name).strip("_") or "region"
 
 
-def load_region(path):
+def load_region(path, crs=EPSG_WORKING):
     """
-    One region file as ``(geometry in crs.working, the CRS it arrived in)``.
+    One region file as ``(geometry in crs, the CRS it arrived in)``.
 
     Dissolved to one geometry and repaired on the way in (FR-1.6): province
     exports carry rings GEOS calls invalid, and an invalid input is a
@@ -204,7 +205,7 @@ def load_region(path):
     if frame.crs is None:                       # bare GeoJSON is WGS 84 by spec
         frame = frame.set_crs(_shipped("crs.source"))
     source_crs = frame.crs
-    geom = _repair(_safe_union(list(frame.to_crs(EPSG_WORKING).geometry.values)))
+    geom = _repair(_safe_union(list(frame.to_crs(crs).geometry.values)))
     if geom is None:
         raise ValueError(f"{Path(path).name} has no polygon to work with.")
     return geom, source_crs
@@ -317,8 +318,9 @@ def load_border_settings(*config_files, **overrides):
 
 @dataclass
 class BorderDefinition:
-    """Result of :func:`define_borders`.  Geometry is in ``crs.working``."""
+    """Result of :func:`define_borders`.  Geometry is in ``crs``."""
     settings: BorderSettings
+    crs: str = EPSG_WORKING                         #: metres, the map's own
     simplified: dict = field(default_factory=dict)  #: every region, simplified
     targets: dict = field(default_factory=dict)     #: trimmed targets
     border: object = None                           #: the corridor
@@ -794,11 +796,12 @@ class BorderDefinition:
 
 
 def define_borders(targets: dict, surrounding: dict,
-                   settings: BorderSettings | None = None) -> BorderDefinition:
+                   settings: BorderSettings | None = None,
+                   crs=EPSG_WORKING) -> BorderDefinition:
     """
     Simplify every region in one topology, carve the corridor, place the lobes.
 
-    ``targets`` / ``surrounding`` map name -> geometry in ``crs.working``.  Pure
+    ``targets`` / ``surrounding`` map name -> geometry in ``crs``, metres.  Pure
     geometry (no Qt), so it runs on a worker thread and tests call it directly.
     """
     s = settings or BorderSettings()
@@ -812,13 +815,13 @@ def define_borders(targets: dict, surrounding: dict,
         {"name": names},
         geometry=weld_edges([targets.get(n, surrounding.get(n))
                              for n in names]),
-        crs=EPSG_WORKING)
+        crs=crs)
 
     simp, coastal, internal = topo_simplify_two_tolerances(
         frame, s.coast_tol_mm * mpm, s.internal_tol_mm * mpm,
         min_segment_m=s.min_segment_mm * mpm, min_angle_deg=s.min_angle_deg)
 
-    result = BorderDefinition(settings=s, coastal_segs=coastal,
+    result = BorderDefinition(settings=s, crs=crs, coastal_segs=coastal,
                               internal_segs=internal)
     for name, geom in zip(simp["name"], simp.geometry):
         # Coastal DP runs with preserve_topology=False and can leave a ring
@@ -959,7 +962,14 @@ def _fill_pinholes(border, targets, max_m2: float):
     return _repair(unary_union(out)) if changed else border
 
 
-def read_borders(folder: Path, settings: "BorderSettings | None" = None):
+def saved_crs(folder: Path) -> str:
+    """The CRS the borders in ``folder`` were saved in."""
+    found = gpd.read_file(Path(folder) / "borders.geojson").crs
+    return EPSG_WORKING if found is None else found.to_string()
+
+
+def read_borders(folder: Path, settings: "BorderSettings | None" = None,
+                 crs=EPSG_WORKING):
     """
     A :class:`BorderDefinition` read back from a folder Save Borders wrote:
     the corridor (``borders.geojson``), each trimmed province
@@ -970,6 +980,7 @@ def read_borders(folder: Path, settings: "BorderSettings | None" = None):
     ``borders_settings.json`` over them where there is one -- a connector's
     turn and size are read off its outline against them -- except the
     :data:`PRINTER_FIELDS`, which always stay the window's.
+    Shapes saved in another CRS than ``crs`` are reprojected to it.
     What Define measured on the way (vertex counts, seam reports, what it
     dropped) is not saved, so it is not there to report.
 
@@ -998,11 +1009,11 @@ def read_borders(folder: Path, settings: "BorderSettings | None" = None):
     def read(path):
         frame = gpd.read_file(path)
         if frame.crs is not None:
-            frame = frame.to_crs(EPSG_WORKING)
+            frame = frame.to_crs(crs)
         return frame
 
     border = _repair(_safe_union(list(read(border_path).geometry)))
-    result = BorderDefinition(settings=settings, border=border,
+    result = BorderDefinition(settings=settings, crs=crs, border=border,
                               loaded_from=folder.name)
     for path in names:
         frame = read(path)
@@ -1106,7 +1117,7 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
     ``borders.geojson`` is the corridor Define carved, without the bridges:
     they are saved apart, so each can be taken away again.
 
-    Every file is written in the working CRS (``crs.working``), the frame
+    Every file is written in the definition's own CRS, the frame
     the borders are built in, so a folder reloads exactly as it was saved.
     Writing each province back in the CRS it arrived in -- as this did
     before 2026-10 -- sent every point through a reprojection and back,
@@ -1117,12 +1128,12 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
     d = definition
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    default_crs = EPSG_WORKING
+    default_crs = d.crs
     written = []
 
     def write(name, geom, crs, path):
         frame = gpd.GeoDataFrame({"name": [name]}, geometry=[geom],
-                                 crs=EPSG_WORKING).to_crs(crs)
+                                 crs=d.crs).to_crs(crs)
         frame.to_file(path, driver="GeoJSON")
         written.append(path)
 
@@ -1139,7 +1150,7 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
              "angle_deg": [round(pose[2], 3) for pose in poses],
              "scale": [round(pose[3], 4) for pose in poses],
              "by_hand": d.by_hand()},
-            geometry=list(d.lobes), crs=EPSG_WORKING)
+            geometry=list(d.lobes), crs=d.crs)
         frame.to_crs(default_crs).to_file(connectors, driver="GeoJSON")
         written.append(connectors)
     elif connectors.exists():
@@ -1149,7 +1160,7 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
     if d.proposed is not None:
         gpd.GeoDataFrame(
             {"name": [f"default_{i}" for i in range(1, len(d.proposed) + 1)]},
-            geometry=[Point(xy) for xy in d.proposed], crs=EPSG_WORKING,
+            geometry=[Point(xy) for xy in d.proposed], crs=d.crs,
         ).to_crs(default_crs).to_file(defaults, driver="GeoJSON")
         written.append(defaults)
     elif defaults.exists():
@@ -1161,7 +1172,7 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
     if d.removed:
         gpd.GeoDataFrame(
             {"name": [f"removed_{i}" for i in range(1, len(d.removed) + 1)]},
-            geometry=list(d.removed), crs=EPSG_WORKING,
+            geometry=list(d.removed), crs=d.crs,
         ).to_crs(default_crs).to_file(removed, driver="GeoJSON")
         written.append(removed)
     elif removed.exists():
@@ -1170,7 +1181,7 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
     if d.splits:
         gpd.GeoDataFrame(
             {"name": [f"split_{i}" for i in range(1, len(d.splits) + 1)]},
-            geometry=list(d.splits), crs=EPSG_WORKING,
+            geometry=list(d.splits), crs=d.crs,
         ).to_crs(default_crs).to_file(splits, driver="GeoJSON")
         written.append(splits)
     elif splits.exists():
@@ -1188,7 +1199,7 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
         gpd.GeoDataFrame(
             {"name": [f"bridge_{i}" for i in range(1, len(d.bridges) + 1)],
              "width_mm": [b.width_mm for b in d.bridges]},
-            geometry=[b.line for b in d.bridges], crs=EPSG_WORKING,
+            geometry=[b.line for b in d.bridges], crs=d.crs,
         ).to_crs(default_crs).to_file(bridges, driver="GeoJSON")
         written.append(bridges)
     elif bridges.exists():

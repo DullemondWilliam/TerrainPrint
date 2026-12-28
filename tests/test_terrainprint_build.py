@@ -550,3 +550,118 @@ class TestHashes:
         shell.leave_terrain()
         text = (shell.project.borders_dir / "sources.json").read_text(encoding="utf-8")
         assert set(json.loads(text)) == {"CAN_East", "CAN_West", "US_South"}
+
+
+class TestAnotherProjection:
+    """A project in Norway's projection, from its files to its STLs."""
+
+    NORWAY = "EPSG:25833"
+    X, Y = 200_000, 6_700_000          # ETRS89 / UTM 33N, in the south
+
+    @pytest.fixture
+    def norway(self, shell, qtbot, tmp_path):
+        folder = tmp_path / "norway_in"
+        folder.mkdir()
+        x, y = self.X, self.Y
+        dem = folder / "norway.tif"
+        with rasterio.open(dem, "w", driver="GTiff", width=80, height=60,
+                           count=1, dtype="float32", crs=self.NORWAY,
+                           transform=from_origin(x - 100_000, y + 400_000,
+                                                 10_000, 10_000)) as ds:
+            ds.write(np.full((60, 80), 100.0, dtype="float32"), 1)
+        paths = []
+        for name, geom in (("NOR_West", box(x, y, x + SIZE, y + SIZE)),
+                           ("NOR_East", box(x + SIZE, y, x + 2 * SIZE, y + SIZE))):
+            paths.append(folder / f"{name}.geojson")
+            gpd.GeoDataFrame({"name": [name]}, geometry=[geom.segmentize(10_000)],
+                             crs=self.NORWAY).to_crs("EPSG:4326").to_file(
+                                 paths[-1], driver="GeoJSON")
+        shell.close_project()
+        shell.open_folder(tmp_path / "norway")
+        self.pick(shell, self.NORWAY)
+        shell.project.set_provinces(paths)
+        shell.project.set_geotiff(dem)
+        shell.open_folder(tmp_path / "norway")
+        settle(qtbot, shell)
+        return shell
+
+    @staticmethod
+    def pick(shell, crs):
+        index = shell.crs_combo.findData(crs)
+        shell.crs_combo.setCurrentIndex(index)
+        shell.crs_combo.activated.emit(index)
+
+    def test_every_page_works_in_it(self, norway):
+        x, y = self.X, self.Y
+        assert norway.crs_combo.currentData() == self.NORWAY
+        assert norway.layers.provinces["NOR_West"].bounds == pytest.approx(
+            (x, y, x + SIZE, y + SIZE), abs=1)
+        norway.province_list.setCurrentRow(0)
+        norway.clean_up()
+        assert norway.editor.doc.bounds == pytest.approx(
+            (x, y, x + SIZE, y + SIZE), abs=1)
+        norway.save_and_return()
+        saved = gpd.read_file(norway.project.cleaned_path(
+            norway.project.provinces[0]))
+        assert saved.to_crs(self.NORWAY).total_bounds == pytest.approx(
+            (x, y, x + SIZE, y + SIZE), abs=1)
+        norway.build()
+        assert norway.terrain.targets["NOR_West"].bounds == pytest.approx(
+            (x, y, x + SIZE, y + SIZE), abs=1)
+        assert norway.terrain.crs_combo.currentText() == self.NORWAY
+
+    def test_its_pieces_are_built_in_it(self, norway, qtbot):
+        norway.build()
+        define(norway, qtbot)
+        assert norway.terrain.borders.lobes
+        reports = []
+        norway.terrain.printed.connect(reports.append)
+        norway.terrain.process_all()
+        settle(qtbot, norway)
+        out = norway.project.stl_dir
+        assert not reports[0].failed and not reports[0].bar_error
+        assert all(done.pockets for done in reports[0].provinces)
+        frame = json.loads((out / "NOR_West.frame.json").read_text())
+        assert frame["origin_m"][:2] == pytest.approx(
+            (self.X, self.Y), abs=20_000)
+        assert list(out.glob("border_*.stl"))
+        norway.leave_terrain()
+        assert M.project_stl_state(norway.project).state == M.CURRENT
+        assert gpd.read_file(norway.project.borders_dir
+                             / "borders.geojson").crs == self.NORWAY
+
+    def test_changing_it_redraws_the_map_and_carries_the_borders(
+            self, norway, qtbot):
+        norway.build()
+        define(norway, qtbot)
+        lobes = len(norway.terrain.borders.lobes)
+        norway.leave_terrain()
+        self.pick(norway, CRS)
+        settle(qtbot, norway)
+        assert norway.terrain is None
+        assert norway.project.work_crs == CRS
+        assert norway.layers.provinces["NOR_West"].bounds[0] > 5_000_000
+        norway.build()
+        assert norway.terrain.borders.crs == CRS
+        assert len(norway.terrain.borders.lobes) == lobes
+        assert not norway.terrain._invalid_lobes(norway.terrain.borders.lobes)
+
+    def test_changing_it_can_be_called_off(self, norway, qtbot, monkeypatch):
+        norway.build()
+        define(norway, qtbot)
+        norway.leave_terrain()
+        monkeypatch.setattr(QMessageBox, "question",
+                            lambda *a, **k: QMessageBox.StandardButton.Cancel)
+        self.pick(norway, CRS)
+        assert norway.project.work_crs == self.NORWAY
+        assert norway.crs_combo.currentData() == self.NORWAY
+
+    def test_one_not_on_the_list_is_offered_while_it_is_open(
+            self, shell, qtbot, tmp_path):
+        shell.project.set_crs("EPSG:3035")
+        shell.open_folder(shell.project.folder)
+        settle(qtbot, shell)
+        assert shell.crs_combo.currentData() == "EPSG:3035"
+        shell.close_project()
+        shell.open_folder(tmp_path / "canada")
+        assert shell.crs_combo.findData("EPSG:3035") < 0

@@ -642,6 +642,12 @@ OUTPUT_WIDEST = "⚠ Out of date — built 28 Sep 2026 13:07 and some more"
 
 
 
+def _config(work_crs) -> dict:
+    """This desk's settings, with the projection the map is worked in."""
+    config = load_files(*settings_files())
+    return {**config, "crs": {**config["crs"], "working": str(work_crs)}}
+
+
 class RunWorker(QObject):
     """Runs the warp and the clip off the UI thread (seconds, on a real DEM)."""
     done = Signal(object)   # ClipResult
@@ -679,7 +685,7 @@ class MeshWorker(QObject):
     failed = Signal(str)
 
     def __init__(self, raster, boundary, out_path, params, lobes=None,
-                 connector=None):
+                 connector=None, work_crs=EPSG_WORKING):
         super().__init__()
         self._raster = raster
         self._boundary = boundary
@@ -687,13 +693,14 @@ class MeshWorker(QObject):
         self._params = params
         self._lobes = lobes
         self._connector = connector
+        self._work_crs = work_crs
 
     def run(self) -> None:
         try:
             result = build_terrain(self._raster, self._boundary,
                                    self._out_path, self._params, self._lobes,
-                                   self._connector,
-                                   load_files(*settings_files()))
+                                   self._connector, _config(self._work_crs),
+                                   self._work_crs)
         except Exception as exc:      # any raster/geometry/mesh failure
             log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
@@ -806,11 +813,13 @@ class TerrainEditorTester(QMainWindow):
     #: Held back a moment, so a burst of changes is told once.
     output_changed = Signal()
 
-    def __init__(self):
+    def __init__(self, work_crs=EPSG_WORKING):
+        """``work_crs`` is the metre CRS the map is worked and printed in."""
         super().__init__()
         self.resize(1250, 720)
 
         # -- state ----------------------------------------------------------
+        self.work_crs = work_crs
         self.raster_path: Path | None = None
         self.raster_crs = None
         self.raster_bounds = None            #: (l, b, r, t) in the raster CRS
@@ -837,7 +846,7 @@ class TerrainEditorTester(QMainWindow):
         self._drawn_borders = None
         self._lobe_artists: list = []
         self._solid_meshes = []      #: vispy visuals, detached on each rebuild
-        # Stage 1/2 state.  Regions are held in crs.working; their files and
+        # Stage 1/2 state.  Regions are held in work_crs; their files and
         # source CRSs are kept so saving writes back what came in.
         self.targets: dict = {}              #: name -> geometry, printed
         self.surrounding: dict = {}          #: name -> geometry, context only
@@ -1338,11 +1347,13 @@ class TerrainEditorTester(QMainWindow):
 
         self.crs_combo = QComboBox()
         self.crs_combo.setEditable(True)
-        self.crs_combo.addItems(CRS_CHOICES)
+        self.crs_combo.addItems(CRS_CHOICES if work_crs in CRS_CHOICES
+                                else [work_crs])
         self.crs_combo.setToolTip(
-            "CRS the output is built in. EPSG:3347 is this project's print "
-            "CRS — the one the borders and dovetails are built in. Leaving the "
-            "DEM in EPSG:3979 misplaces a province by ~5 mm.")
+            f"CRS the output is built in. {work_crs} is this project's print "
+            "CRS — the one the borders and dovetails are built in. A province "
+            "built in another, such as the DEM's own, is misplaced by "
+            "millimetres.")
         self.crs_combo.currentTextChanged.connect(self._invalidate_raster)
 
         # 0 m means "native resolution" — the libs' own convention.
@@ -1499,7 +1510,7 @@ class TerrainEditorTester(QMainWindow):
         self.chk_pockets.setToolTip(
             "Carve the dovetail pockets this province's connectors key into. "
             "Needs borders defined with connectors, and the crop in "
-            f"{EPSG_WORKING}.")
+            f"{work_crs}.")
         self.chk_pockets.toggled.connect(self._invalidate_mesh)
 
         self.btn_build = self._button("Build STL", self.build_stl,
@@ -1973,7 +1984,7 @@ class TerrainEditorTester(QMainWindow):
         for path in paths:
             path = Path(path)
             try:
-                geom, source_crs = load_region(path)
+                geom, source_crs = load_region(path, self.work_crs)
             except Exception as exc:
                 log.exception("%s not read", path)
                 failures.append(f"{path.name}: {exc}")
@@ -2217,12 +2228,13 @@ class TerrainEditorTester(QMainWindow):
         if self.carried is not None:
             self._launch(CallWorker(redefine_borders, dict(self.targets),
                                     dict(self.surrounding),
-                                    self.border_settings(), self.carried),
+                                    self.border_settings(), self.carried,
+                                    self.work_crs),
                          self._on_carried)
             return
         self._launch(CallWorker(define_borders, dict(self.targets),
                                 dict(self.surrounding),
-                                self.border_settings()),
+                                self.border_settings(), self.work_crs),
                      self._on_borders)
 
     def redefine_from(self, old: BorderDefinition) -> None:
@@ -2434,7 +2446,8 @@ class TerrainEditorTester(QMainWindow):
         if not folder:
             return
         try:
-            definition = read_borders(Path(folder), self.border_settings())
+            definition = read_borders(Path(folder), self.border_settings(),
+                                      self.work_crs)
         except Exception as exc:
             log.exception("Load failed")
             QMessageBox.critical(self, "Load failed", str(exc))
@@ -2508,7 +2521,8 @@ class TerrainEditorTester(QMainWindow):
         """Make ``name`` the boundary the crop and the solid are cut to."""
         geom = self.province_geom(name) if name else None
         if geom is not None:
-            self.boundary = gpd.GeoDataFrame(geometry=[geom], crs=EPSG_WORKING)
+            self.boundary = gpd.GeoDataFrame(geometry=[geom],
+                                             crs=self.work_crs)
             self.boundary_path = self.region_paths.get(name)
             self._boundary_is_region = True
         elif self._boundary_is_region:
@@ -2564,7 +2578,7 @@ class TerrainEditorTester(QMainWindow):
     def build_settings(self) -> dict:
         """The settings of a Process All that shape what comes out."""
         return dict(
-            dst_crs=self.target_crs() or EPSG_WORKING,
+            dst_crs=self.target_crs() or self.work_crs,
             res_m=None if self.chk_res_auto.isChecked()
             else self.res_spin.value(),
             crop=self.chk_crop.isChecked(),
@@ -2584,11 +2598,11 @@ class TerrainEditorTester(QMainWindow):
             raster_path=str(self.raster_path), out_dir=Path(folder),
             provinces={name: self.province_geom(name) for name in names},
             work_dir=self._tempdir / "print_all", definition=self.borders,
-            cache_mb=int(self.cache_spin.value()),
+            work_crs=self.work_crs, cache_mb=int(self.cache_spin.value()),
             bar=self.borders is not None, **self.build_settings(),
             bambu_settings=self._bambu_settings(),
             single_3mf=self.chk_single.isChecked(), title=self.map_title,
-            config=load_files(*settings_files()))
+            config=_config(self.work_crs))
 
     def process_all(self) -> None:
         """Ask where, then build every province and the bar there."""
@@ -4068,7 +4082,8 @@ class TerrainEditorTester(QMainWindow):
         self._launch(MeshWorker(self.result.path, boundary, str(out_path),
                                 self._terrain_params(), lobes,
                                 self.borders.settings.connector_params()
-                                if lobes else None), self._on_meshed)
+                                if lobes else None, self.work_crs),
+                     self._on_meshed)
 
     def _on_meshed(self, result) -> None:
         self.stl_result = result
@@ -4291,7 +4306,7 @@ class TerrainEditorTester(QMainWindow):
         if cropped:
             frame = self.target_crs() if self.needs_warp() else self.raster_crs
         else:
-            frame = self.raster_crs or CRS.from_user_input(EPSG_WORKING)
+            frame = self.raster_crs or CRS.from_user_input(self.work_crs)
         view = self._keep_view(frame, preserve_view)
         self._drop_colorbar()
         vmin, vmax = self._colour_limits()
@@ -4348,18 +4363,19 @@ class TerrainEditorTester(QMainWindow):
         if key not in self._outline_cache:
             self._outline_cache[key] = (
                 geom if CRS.from_user_input(crs) == CRS.from_user_input(
-                    EPSG_WORKING)
-                else gpd.GeoSeries([geom], crs=EPSG_WORKING).to_crs(crs).iloc[0])
+                    self.work_crs)
+                else gpd.GeoSeries([geom],
+                                   crs=self.work_crs).to_crs(crs).iloc[0])
         return self._outline_cache[key]
 
     def _draw_borders(self, preserve_view: bool = True) -> None:
         """Tab 2: the borders as defined, or the regions as imported until
-        they are -- both in crs.working.
+        they are -- both in work_crs.
 
         ``preserve_view`` keeps the map where it is -- a connector edit is
         made zoomed in, and must not throw the map back to full extent.
         """
-        frame = EPSG_WORKING
+        frame = self.work_crs
         view = self._keep_view(frame, preserve_view)
         self._drop_colorbar()
         ax = self.ax

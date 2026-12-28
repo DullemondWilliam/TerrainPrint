@@ -43,7 +43,7 @@ from shapely.geometry import Point
 
 from lib.LIB_border_connectors import _rings, _safe_union, lobe_at, lobe_pose
 from lib.LIB_border_plan import (_BORDER_SETTINGS_KEYS, PRINTER_FIELDS,
-                                 BorderSettings, read_borders)
+                                 BorderSettings, read_borders, saved_crs)
 from lib.LIB_connector_rules import owner_of
 
 PROJECTS_DIR = Path(__file__).resolve().parent.parent / "Projects"
@@ -257,7 +257,7 @@ def main(argv=None) -> int:
     for name, folder in folders:
         print(f"== {name}")
         try:
-            definition = read_borders(folder)
+            definition = read_borders(folder, crs=saved_crs(folder))
             found = overrides(definition)
         except Exception as exc:               # one bad folder is not the rest
             print(f"Not read: {exc}\n")

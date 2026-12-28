@@ -53,7 +53,8 @@ from shapely.geometry import Point
 
 from PySide6.QtCore import QObject, QThread, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QFileDialog, QGroupBox, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QGroupBox,
+                               QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMessageBox,
                                QProgressBar, QPushButton, QSizePolicy, QSpinBox,
@@ -61,13 +62,13 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGroupBox, QHBoxLayout
 
 from lib.LIB_app_icon import set_app_icon
 from lib.LIB_app_log import start_logging
-from lib.LIB_border_plan import (BORDER_SETTINGS_NAME, EPSG_WORKING,
-                                 read_borders)
+from lib.LIB_border_plan import BORDER_SETTINGS_NAME, read_borders
 from lib.LIB_island_merging import _polygons
 from lib.LIB_map_scale import grouped, km_per_mm, to_km
 from lib.LIB_project_config import get as cfg, load_files, settings_files
 from lib.LIB_project_config import update_local
-from lib.LIB_project_state import (CLEANED, MISSING, RAW, ProjectError,
+from lib.LIB_project_state import (CLEANED, MISSING, PROJECTIONS, RAW,
+                                   ProjectError,
                                    changed_files, create_project, find_projects,
                                    hash_files, open_project, read_project,
                                    read_sources, write_sources)
@@ -80,7 +81,7 @@ from lib.LIB_province_diff import diff_files, read_province
 from lib.LIB_raster_preview import PreviewCancelled, raster_preview
 from lib.LIB_screen_calibration import (MM_PER_INCH, load_config, load_saved_ppi,
                                         monitor_at, px_per_mm)
-from UI_island_editor import (DEFAULT_LOAD_DIR, EDGE_COLOUR, EPSG_METRIC,
+from UI_island_editor import (DEFAULT_LOAD_DIR, EDGE_COLOUR,
                               GEOJSON_FILTER, ISLAND_COLOUR, PAN_SLOP_PX,
                               PAN_STEP, PAN_STEP_COARSE, PAN_STEP_FINE,
                               PRINT_SCALE_MAX, PRINT_SCALE_MIN, PRINT_SCALE_STEP,
@@ -181,7 +182,7 @@ def project_stl_state(project, terrain=None, sources=None) -> StlState:
             scale = {} if project.scale is None else {"scale": project.scale}
             settings = dict(
                 terrain=load_terrain_params(*config, **scale),
-                dst_crs=EPSG_WORKING,
+                dst_crs=project.work_crs,
                 resampling=cfg("terrain.resampling", config=load_files(*config)),
                 bar_res_m=cfg("print.border_res_m", config=load_files(*config)))
         return describe_build(
@@ -315,6 +316,18 @@ class TerrainPrint(QMainWindow):
             "is kept in the project folder.")
         self.lbl_geotiff = self._path_label(GEOTIFF_WIDEST)
 
+        self.crs_combo = QComboBox()
+        for code, country in PROJECTIONS.items():
+            self.crs_combo.addItem(country, code)
+        self.crs_combo.setEnabled(False)
+        self.crs_combo.setToolTip(
+            "The map projection this project is worked and printed in. Pick "
+            "the country's own: in another's the map comes out turned, and "
+            "off its scale. It is kept with the project.\n\n"
+            + "\n".join(f"{country}: {code}"
+                        for code, country in PROJECTIONS.items()))
+        self.crs_combo.activated.connect(self._on_crs_chosen)
+
         self.scale_spin = QSpinBox()
         self.scale_spin.setRange(PRINT_SCALE_MIN, PRINT_SCALE_MAX)
         self.scale_spin.setSingleStep(PRINT_SCALE_STEP)
@@ -346,7 +359,8 @@ class TerrainPrint(QMainWindow):
         self.grp_inputs = self._group(
             "Inputs", self.btn_provinces, self.lbl_provinces, self.btn_surrounding,
             self.lbl_surrounding, self.btn_geotiff, self.lbl_geotiff)
-        self.grp_print = self._group("Print", "Scale", self.scale_spin,
+        self.grp_print = self._group("Print", "Projection", self.crs_combo,
+                                     "Scale", self.scale_spin,
                                      self.perkm_box, self.btn_real)
         row = QHBoxLayout()
         row.addWidget(self.grp_project)
@@ -761,6 +775,7 @@ class TerrainPrint(QMainWindow):
         self.project = project
         self._remember(project.folder)
         self._fill_list()
+        self._show_crs()
         self._read_map()
         self._read_raster()
         self._show_inputs()
@@ -852,6 +867,58 @@ class TerrainPrint(QMainWindow):
         self.lbl_provinces.setText(f"{len(project.provinces)} files")
         self.lbl_surrounding.setText(f"{len(project.surrounding)} files")
         elided(self.lbl_geotiff, project.geotiff.name if project.geotiff else "none")
+
+    # -- projection ---------------------------------------------------------
+    def _show_crs(self) -> None:
+        """Put the project's projection in the box, and hand it to the editor.
+
+        One written in ``project.json`` that is not on the list joins it for
+        as long as the project is open.
+        """
+        crs = self.project.work_crs
+        while self.crs_combo.count() > len(PROJECTIONS):
+            self.crs_combo.removeItem(self.crs_combo.count() - 1)
+        if self.crs_combo.findData(crs) < 0:
+            self.crs_combo.addItem(crs, crs)
+        self.crs_combo.setCurrentIndex(self.crs_combo.findData(crs))
+        self.editor.work_crs = crs
+
+    def _on_crs_chosen(self, _index: int) -> None:
+        """Work the project in the projection picked, asking first if there
+        is work in the old one."""
+        crs = self.crs_combo.currentData()
+        if self.project is None or crs == self.project.work_crs:
+            return
+        carried = []
+        if (self.project.borders_dir / "borders.geojson").is_file():
+            carried.append("The saved borders are carried over, but their "
+                           "widths will be slightly off until you define them "
+                           "again on the Borders tab.")
+        if self.project.background_file.is_file():
+            carried.append("The picture behind the Borders map has to be "
+                           "placed again.")
+        if carried and QMessageBox.question(
+                self, "Change projection",
+                f"Change the projection to {self.crs_combo.currentText()}?\n\n"
+                + "\n\n".join(carried),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            self._show_crs()
+            return
+        try:
+            self.project.set_crs(crs)
+        except ProjectError as exc:
+            QMessageBox.critical(self, "Project failed", str(exc))
+        self._show_crs()
+        # Everything drawn or built so far is in the old one. The borders were
+        # saved on the way out of the terrain page.
+        self._close_terrain()
+        self._forget_project()
+        self._refresh_view()
+        self._read_map()
+        self._read_raster()
+        self._show_stls()
+        self._sync_buttons()
 
     # -- print scale --------------------------------------------------------
     def _scale(self) -> int:
@@ -1032,7 +1099,7 @@ class TerrainPrint(QMainWindow):
 
     def _read_map(self) -> None:
         self._start("map", load_map, list(self.project.provinces),
-                    list(self.project.surrounding), EPSG_METRIC)
+                    list(self.project.surrounding), self.project.work_crs)
         self.status.setText("Reading the province files …")
 
     def _on_map_read(self, layers) -> None:
@@ -1055,7 +1122,7 @@ class TerrainPrint(QMainWindow):
         if not geotiff.is_file():
             QMessageBox.warning(self, "GeoTIFF not found", str(geotiff))
             return
-        self._start("raster", raster_preview, geotiff, EPSG_METRIC,
+        self._start("raster", raster_preview, geotiff, self.project.work_crs,
                     self.project.preview_dir)
         self.status.setText("Reading the GeoTIFF, which can take a minute "
                             "the first time. Carry on meanwhile.")
@@ -1108,7 +1175,8 @@ class TerrainPrint(QMainWindow):
         self.readout.setText("Comparing …")
         self.status.setText(f"Comparing {source.stem} with its original …")
         self._diff_request = (source.stem, stamp)
-        self._start("diff", load_diff, source, cleaned, EPSG_METRIC)
+        self._start("diff", load_diff, source, cleaned,
+                    self.project.work_crs)
 
     def _on_diff_read(self, diff) -> None:
         stem, stamp = self._diff_request
@@ -1416,7 +1484,7 @@ class TerrainPrint(QMainWindow):
         vispy.use(app="pyside6")           # before the window builds its scene
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            terrain = self.terrain = TerrainEditorTester()
+            terrain = self.terrain = TerrainEditorTester(self.project.work_crs)
             self._terrain_scale = self.scale_spin.value()
             terrain.pin_project(self.project.stl_dir, self.project.borders_dir,
                                 self.project.background_file)
@@ -1431,7 +1499,8 @@ class TerrainPrint(QMainWindow):
             if geotiff is not None and geotiff.is_file():
                 preview = self.raster
                 terrain.open_raster(geotiff, None if preview is None else
-                                    (EPSG_METRIC, preview.values, preview.extent))
+                                    (self.project.work_crs, preview.values,
+                                     preview.extent))
             self._terrain_sources = hash_files([*targets, *surrounding])
             terrain.status.setText(
                 f"{len(targets)} province(s) and {len(surrounding)} surrounding "
@@ -1447,7 +1516,8 @@ class TerrainPrint(QMainWindow):
         if not (folder / "borders.geojson").is_file():
             return
         try:
-            definition = read_borders(folder, self.terrain.border_settings())
+            definition = read_borders(folder, self.terrain.border_settings(),
+                                      self.project.work_crs)
         except Exception as exc:
             log.exception("Saved borders not loaded")
             QMessageBox.warning(self, "Saved borders not loaded", str(exc))
@@ -1567,6 +1637,7 @@ class TerrainPrint(QMainWindow):
         source = self._source()
         status = self.project.status(source) if source else None
         self.btn_clean.setEnabled(status in (RAW, CLEANED))
+        self.crs_combo.setEnabled(self.project is not None)
         self.scale_spin.setEnabled(self.project is not None)
         self.btn_real.setEnabled(self.project is not None
                                  and self._map_bounds() is not None)

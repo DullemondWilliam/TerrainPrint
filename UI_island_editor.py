@@ -204,7 +204,8 @@ from lib.LIB_screen_calibration import (MM_PER_INCH, load_config,
                                         px_per_mm)
 
 GEOJSON_FILTER = "GeoJSON (*.geojson *.json);;All files (*)"
-#: Project print CRS (Statistics Canada Lambert, metres). Islands are worked in
+#: The print CRS unless a host sets ``work_crs`` (Statistics Canada Lambert,
+#: metres). Islands are worked in
 #: metres so the km buffer / km² threshold are real ground units, then
 #: reprojected back to the source CRS on save.
 EPSG_METRIC = cfg("crs.working")
@@ -689,6 +690,7 @@ class IslandEditor(QMainWindow):
         self.source_path: Path | None = None
         self.save_path: Path | None = None # where Save writes, set by a host window
         self.source_crs = None             # CRS to save back into
+        self.work_crs = EPSG_METRIC        # metres; a host window may change it
         self.source_attrs: dict = {}       # non-geometry fields of the source feature
         self.undo_stack = QUndoStack(self)
         self._grab = None                  # anchor of an in-progress left-drag
@@ -3178,7 +3180,7 @@ class IslandEditor(QMainWindow):
         self.source_attrs = (gdf.drop(columns=[geom_col]).iloc[0].to_dict()
                              if len(gdf) else {})
 
-        work = gdf.to_crs(EPSG_METRIC) if gdf.crs is not None else gdf
+        work = gdf.to_crs(self.work_crs) if gdf.crs is not None else gdf
         if gdf.crs is None:
             QMessageBox.warning(
                 self, "No CRS on input",
@@ -3218,7 +3220,7 @@ class IslandEditor(QMainWindow):
             return doc
         try:
             gdf = gpd.read_file(path)
-            work = gdf.to_crs(EPSG_METRIC) if gdf.crs is not None else gdf
+            work = gdf.to_crs(self.work_crs) if gdf.crs is not None else gdf
             baseline = _as_multi(unary_union(list(work.geometry)))
         except Exception as exc:
             log.exception("No baseline")
@@ -3246,7 +3248,7 @@ class IslandEditor(QMainWindow):
         row["geometry"] = self.doc
         out = gpd.GeoDataFrame(
             [row], geometry="geometry",
-            crs=(EPSG_METRIC if self.source_crs is not None else None))
+            crs=(self.work_crs if self.source_crs is not None else None))
         if self.source_crs is not None:
             out = out.to_crs(self.source_crs)
         try:

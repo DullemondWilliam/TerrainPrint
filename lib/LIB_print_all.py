@@ -89,13 +89,13 @@ def prepare_dem(raster, dst_crs, boundary, warp, clip, warp_path, crop_path,
 
 
 def build_terrain(raster, boundary, out_path, params, lobes=None,
-                  connector=None, config=None):
+                  connector=None, config=None, work_crs=EPSG_WORKING):
     """
     ``terrain_to_stl``, then the dovetail pockets when ``lobes`` are given.
 
     The solid's ``origin_m`` *is* its metres -> print-mm frame, so the pockets
     go straight in with ``notch_province`` -- no reconciliation.  That only
-    holds when the solid was built in the CRS the lobes were (EPSG:3347).
+    holds when the solid was built in the CRS the lobes were, ``work_crs``.
 
     ``config`` is the merged configuration the piece is built under
     (``LIB_project_config.load_files``), which its sidecar fingerprints; a
@@ -105,11 +105,11 @@ def build_terrain(raster, boundary, out_path, params, lobes=None,
     if not lobes:
         return terrain_to_stl(raster, boundary, out_path, params, config)
     result = terrain_to_stl(raster, boundary, None, params, config)
-    if CRS.from_user_input(result.crs) != CRS.from_user_input(EPSG_WORKING):
+    if CRS.from_user_input(result.crs) != CRS.from_user_input(work_crs):
         raise ValueError(
-            f"Pockets need the terrain built in {EPSG_WORKING}, where the "
+            f"Pockets need the terrain built in {work_crs}, where the "
             f"connectors are; this crop is in {result.crs}. Set CRS to "
-            f"{EPSG_WORKING} and re-run the crop.")
+            f"{work_crs} and re-run the crop.")
     connector = connector or ConnectorParams(scale=params.scale)
     if connector.pocket_depth_mm >= params.base_height_mm:
         raise ValueError(
@@ -219,7 +219,8 @@ def _solid_files(folder, name) -> list:
 
 
 def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
-              definition=None, dst_crs=EPSG_WORKING, res_m=None,
+              definition=None, work_crs=EPSG_WORKING, dst_crs=None,
+              res_m=None,
               crop: bool = True, all_touched: bool = False,
               resampling: str = "max", cache_mb: int = 0,
               terrain: TerrainParams = None, cut: bool = True,
@@ -230,11 +231,12 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
     """
     Write every province's solid and the border bar's pieces to ``out_dir``.
 
-    ``provinces`` maps name -> geometry in the working CRS: what each solid
+    ``provinces`` maps name -> geometry in ``work_crs``: what each solid
     is cut to (the trimmed province, once borders are defined).
     ``definition`` -- a ``BorderDefinition`` -- supplies the connectors each
     province is pocketed for and the bar; without one the solids are built
-    plain and no bar is made.
+    plain and no bar is made.  It is in ``work_crs`` too, and the solids are
+    built there unless ``dst_crs`` names another.
 
     ``res_m`` is the crop's metres per pixel for every province (0 for the
     DEM's own), or None for each province's own finest under
@@ -257,7 +259,7 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
     terrain = terrain or TerrainParams()
-    dst = CRS.from_user_input(dst_crs)
+    dst = CRS.from_user_input(dst_crs or work_crs)
     report = PrintAllReport()
     names = list(provinces)
     make_bar = bool(bar and definition is not None
@@ -288,9 +290,9 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
 
         def boundary(crs, geom=geom):
             if crs is None or CRS.from_user_input(crs) == \
-                    CRS.from_user_input(EPSG_WORKING):
+                    CRS.from_user_input(work_crs):
                 return geom
-            return gpd.GeoSeries([geom], crs=EPSG_WORKING).to_crs(
+            return gpd.GeoSeries([geom], crs=work_crs).to_crs(
                 crs).iloc[0]
 
         try:
@@ -316,7 +318,7 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
                 None if member else str(out_dir / f"{stem}.stl"), terrain,
                 lobes,
                 definition.settings.connector_params() if lobes else None,
-                config)
+                config, work_crs)
             if member or single_3mf:
                 solids[name] = GroupPart(name, solid.mesh,
                                          tuple(solid.origin_m))

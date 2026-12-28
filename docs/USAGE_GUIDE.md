@@ -175,6 +175,14 @@ added against the original. Cleaned files are saved in `cleaned/` inside the
 project folder, and the input files are never changed. To start from provinces
 you have already cleaned, copy them into `cleaned/` under the same file names.
 
+**Projection** in the Print box sets the map projection the project is worked and
+printed in: Canada (EPSG:3347) or Norway (EPSG:25833). Set it before anything
+else. Another country's projection prints the map turned and off its scale. Each
+project keeps its own, and cleaned provinces survive a change. Saved borders are
+carried over, but define them again to get their widths exact. For another
+country, close the project and add a line such as `"crs": "EPSG:3035"` to its
+`project.json`; it has to be a projection in metres.
+
 **Print scale** in the Print box sets the scale the project prints at. It is saved
 with the project, each project keeps its own, and both editors use it. Changing it
 in the island editor changes the project's as well. **Real Size** (Ctrl+R) zooms
@@ -427,8 +435,8 @@ dropped.*
    [Process All](#process-all).
    To work from a sketch or a plan, use **Import …** (I) under
    **Background**: the picture goes behind this map, with the land see-through
-   over it. A world file beside it (`plan.pgw` for `plan.png`, in EPSG:3347
-   metres) places it exactly. Any other picture is fitted round the provinces;
+   over it. A world file beside it (`plan.pgw` for `plan.png`, in metres of
+   the project's projection) places it exactly. Any other picture is fitted round the provinces;
    line it up with **Size**, **Right** and **Up**. **Show** (H) hides it, and
    the project remembers it. It is never built.
 7. **Bridge islands (optional).** An island has no border with anything, so
@@ -463,7 +471,7 @@ Every edit on this tab can be undone (**Undo** Ctrl+Z, **Redo** Ctrl+Shift+Z).
 
 Pick a province under **Province**, then:
 
-1. **Warp and crop.** Keep **CRS** at EPSG:3347, the print CRS: terrain cropped
+1. **Warp and crop.** Keep **CRS** at the project's projection: terrain cropped
    in any other CRS will not line up with the borders, and pocketing is refused.
    With **Auto** ticked, **Res** is set to the finest resolution whose STL stays
    under the triangle limit. **Resample** `max` keeps mountain tops when the DEM
@@ -609,8 +617,8 @@ log in the `logs/` folder (`terrainprint.log`, `island_editor.log`,
 `terrain_editor.log`), with the full error. It can name folders on your
 computer, so read it before posting it anywhere.
 
-**"Pockets need the terrain built in EPSG:3347"**: set **CRS** on the STL tab
-back to EPSG:3347 and run **Reproject + Crop** again.
+**"Pockets need the terrain built in EPSG:3347"** (or your project's projection):
+set **CRS** on the STL tab back to the one it names and run **Reproject + Crop** again.
 
 **"The pockets … cut through the Base"**: the pocket depth (connector
 **Height** plus **Height clear.**) must be less than **Base**. Raise **Base** or

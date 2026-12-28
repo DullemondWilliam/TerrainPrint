@@ -31,7 +31,8 @@ from shapely.geometry import LineString, Point
 
 from lib.LIB_border_bar import split_at
 from lib.LIB_border_connectors import lobe_at, lobe_pose
-from lib.LIB_border_plan import PrintGroup, bridge_shape, define_borders
+from lib.LIB_border_plan import (EPSG_WORKING, PrintGroup, bridge_shape,
+                                 define_borders)
 from lib.LIB_connector_rules import _standing_lobes, owner_of
 
 #: How far an edge may have moved, in corridor widths, and still be taken for
@@ -73,10 +74,11 @@ class CarryReport:
         return text
 
 
-def redefine_borders(targets: dict, surrounding: dict, settings, old) -> tuple:
+def redefine_borders(targets: dict, surrounding: dict, settings, old,
+                     crs=EPSG_WORKING) -> tuple:
     """``define_borders``, with the hand work in ``old`` put back:
-    ``(definition, CarryReport)``."""
-    new = define_borders(targets, surrounding, settings)
+    ``(definition, CarryReport)``.  All of it is in ``crs``."""
+    new = define_borders(targets, surrounding, settings, crs)
     return new, carry_over(old, new)
 
 

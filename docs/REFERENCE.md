@@ -118,11 +118,12 @@ in with.
 |---|---|
 | Province GeoJSON on disk | WGS84, EPSG:4326 |
 | The national DEM as supplied | Canada Atlas Lambert, EPSG:3979 |
-| All geometry work, borders and connectors | Statistics Canada Lambert, EPSG:3347 |
-| STLs | Printed millimetres, scaled from EPSG:3347 metres |
+| All geometry work, borders and connectors | The project's **Projection**: Statistics Canada Lambert, EPSG:3347, unless changed |
+| STLs | Printed millimetres, scaled from the project's projection in metres |
 
-Terrain must be built in EPSG:3347 to line up with the borders: the same
-province measures several millimetres differently in EPSG:3979, against a
+Terrain must be built in the project's projection to line up with the borders: the same
+province of Canada measures several millimetres differently in EPSG:3979 than
+in EPSG:3347, against a
 1.6 mm connector neck. The terrain editor refuses to pocket a solid built in
 any other CRS.
 

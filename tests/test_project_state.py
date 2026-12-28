@@ -180,6 +180,21 @@ class TestProject:
             project.set_scale(scale)
         assert open_project(tmp_path).scale is None
 
+    def test_the_projection_survives_reopening(self, tmp_path):
+        project = open_project(tmp_path)
+        assert project.crs is None and project.work_crs == "EPSG:3347"
+        project.set_crs("EPSG:25833")
+        assert open_project(tmp_path).work_crs == "EPSG:25833"
+        project.set_crs(None)
+        assert open_project(tmp_path).work_crs == "EPSG:3347"
+
+    @pytest.mark.parametrize("crs", ["EPSG:4326", "EPSG:2263", "Norway"])
+    def test_a_projection_not_in_metres_is_refused(self, tmp_path, crs):
+        project = open_project(tmp_path)
+        with pytest.raises(ProjectError):
+            project.set_crs(crs)
+        assert open_project(tmp_path).crs is None
+
     def test_a_save_that_cannot_land_says_so(self, tmp_path):
         project = Project(folder=tmp_path / "gone")
         with pytest.raises(ProjectError):
