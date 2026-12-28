@@ -15,7 +15,7 @@ folder. What is built differs from Phases 0 to 3 below:
 - **Save & Return** and **Discard & Return** show the land removed and added against the original.
 - `LIB_project_state.py` tracks Raw, Cleaned and Missing so far. There are no
   hashes yet, because nothing is built from the cleaned files.
-- The unsaved-edits prompt is in the wrapper. The standalone editor has none yet.
+- The wrapper and the standalone editor each prompt about unsaved edits.
 
 - **Build STLs** opens the terrain editor as a page, built on first use and
   closed with the project. The project supplies its regions and DEM, so its

@@ -52,6 +52,8 @@ tagged yet; `pyproject.toml` carries 0.1.0.
   failed, or a run was stopped, the last run's STLs stayed in the folder and
   need not fit the new ones. They now move into `previous_run/`, and each is
   deleted once its replacement is written.
+- **The island editor could lose unsaved edits.** Opened on its own, it now
+  asks before it closes or imports another file.
 - **Stress results depended on the tile size.** The pre-filter's "upper bound"
   on a side's mass was not one, and dropped real necks (a 2 mm bar between two
   36 mm² squares, whenever it fell in one tile); the candidates were also

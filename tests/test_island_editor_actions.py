@@ -266,3 +266,75 @@ class TestWorkers:
     def test_stress_worker_reports_a_failure(self):
         got = self._run(M.StressWorker(unary_union(ISLANDS), "not params"))
         assert "failed" in got and "done" not in got
+
+
+class TestUnsavedEdits:
+    """Closing the window, or importing over it, never drops edits unasked."""
+
+    @pytest.fixture
+    def asked(self, editor, monkeypatch, tmp_path):
+        """The editor with an edit, the questions it asks, and what to answer.
+        Save goes to ``saved``, or nowhere when that is empty."""
+        class Asked:
+            answer = M.QMessageBox.StandardButton.Cancel
+            saved = str(tmp_path / "saved.geojson")
+            count = 0
+
+        def ask(self):
+            Asked.count += 1
+            return Asked.answer
+
+        monkeypatch.setattr(M.IslandEditor, "_ask_unsaved", ask)
+        monkeypatch.setattr(M.QFileDialog, "getSaveFileName",
+                            lambda *a, **k: (Asked.saved, ""))
+        _select(editor, ISLET)
+        editor.remove_selected()
+        assert editor.dirty
+        yield Asked
+        Asked.answer = M.QMessageBox.StandardButton.Discard
+
+    def _import(self, editor, monkeypatch, tmp_path):
+        path = tmp_path / "next.geojson"
+        gpd.GeoDataFrame(geometry=[FAR], crs="EPSG:3347").to_file(
+            path, driver="GeoJSON")
+        monkeypatch.setattr(M.QFileDialog, "getOpenFileName",
+                            lambda *a, **k: (str(path), ""))
+        editor.import_geojson()
+
+    def test_cancel_keeps_the_window_open(self, editor, asked):
+        assert not editor.close()
+        assert editor.isVisible() and editor.dirty and asked.count == 1
+
+    def test_discard_closes_it(self, editor, asked):
+        asked.answer = M.QMessageBox.StandardButton.Discard
+        assert editor.close()
+
+    def test_save_writes_the_file_then_closes(self, editor, asked):
+        asked.answer = M.QMessageBox.StandardButton.Save
+        assert editor.close()
+        assert len(gpd.read_file(asked.saved).geometry.iloc[0].geoms) == 3
+
+    def test_save_with_no_file_chosen_keeps_it_open(self, editor, asked):
+        asked.answer, asked.saved = M.QMessageBox.StandardButton.Save, ""
+        assert not editor.close()
+        assert editor.dirty
+
+    def test_nothing_is_asked_without_edits(self, editor, asked):
+        editor.undo_stack.undo()
+        assert editor.close() and asked.count == 0
+
+    def test_a_host_window_asks_for_itself(self, editor, asked, tmp_path):
+        editor.pin_save_path(tmp_path / "hosted.geojson")
+        assert editor.close() and asked.count == 0
+
+    def test_importing_over_edits_can_be_cancelled(self, editor, asked,
+                                                   monkeypatch, tmp_path):
+        before = editor.doc
+        self._import(editor, monkeypatch, tmp_path)
+        assert editor.doc is before and editor.dirty and asked.count == 1
+
+    def test_importing_after_discard_opens_the_file(self, editor, asked,
+                                                    monkeypatch, tmp_path):
+        asked.answer = M.QMessageBox.StandardButton.Discard
+        self._import(editor, monkeypatch, tmp_path)
+        assert len(editor.parts) == 1 and not editor.dirty

@@ -3120,8 +3120,28 @@ class IslandEditor(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(
             self, "Import province GeoJSON", _dir_or_cwd(DEFAULT_LOAD_DIR),
             GEOJSON_FILTER)
-        if path:
+        if path and self.settle_edits():
             self.open_path(path)
+
+    def settle_edits(self) -> bool:
+        """Ask about unsaved edits; False if they should stay on screen.
+
+        Discarding leaves the document alone: opening the next file replaces
+        it, and a file that will not open then costs nothing.
+        """
+        if not self.dirty:
+            return True
+        answer = self._ask_unsaved()
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_geojson()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def _ask_unsaved(self):
+        name = self.source_path.stem if self.source_path else "this province"
+        return QMessageBox.question(
+            self, "Unsaved edits", f"Save your edits to {name}?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel)
 
     def open_path(self, path, baseline=None) -> bool:
         """
@@ -3194,19 +3214,18 @@ class IslandEditor(QMainWindow):
             return doc
         return doc if baseline is None else baseline
 
-    def save_geojson(self) -> None:
+    def save_geojson(self) -> bool:
+        """Save, asking where if no host has said, and say whether it was."""
         if self.doc is None:
-            return
+            return False
         if self.save_path is not None:
-            self.save_to(self.save_path)
-            return
+            return self.save_to(self.save_path)
         DEFAULT_SAVE_DIR.mkdir(parents=True, exist_ok=True)
         stem = self.source_path.stem if self.source_path else "province"
         default = str(DEFAULT_SAVE_DIR / f"{stem}.geojson")
         path, _ = QFileDialog.getSaveFileName(
             self, "Save province GeoJSON", default, GEOJSON_FILTER)
-        if path:
-            self.save_to(path)
+        return bool(path) and self.save_to(path)
 
     def save_to(self, path) -> bool:
         """Write the province to ``path``, and say whether it was written."""
@@ -3365,7 +3384,13 @@ class IslandEditor(QMainWindow):
         destroys the thread under the code in it -- a crash on the way out
         rather than a cancellation.  Waiting costs at worst the rest of a run,
         and a stress run is now in flight after every edit.
+
+        Unsaved edits are asked about first, unless a host window named the
+        file: it asks for itself before it closes this one.
         """
+        if self.save_path is None and not self.settle_edits():
+            event.ignore()
+            return
         self._end_stress()
         self._end_planning()
         # A box turned in the last half second has not been written yet, and

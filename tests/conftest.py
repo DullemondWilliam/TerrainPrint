@@ -50,6 +50,17 @@ def _fixed_config(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _discard_unsaved_edits(monkeypatch):
+    """Closing an edited island editor asks about its edits, and pytest-qt
+    closes every window: with nobody to answer, the suite would hang."""
+    editor = sys.modules.get("UI_island_editor")
+    if editor is not None:
+        monkeypatch.setattr(
+            editor.IslandEditor, "_ask_unsaved",
+            lambda self: editor.QMessageBox.StandardButton.Discard)
+
+
+@pytest.fixture(autouse=True)
 def ruler_launches(monkeypatch):
     """Real Size on an unmeasured monitor opens ScreenRuler.py; no test may.
 
