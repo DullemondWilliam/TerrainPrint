@@ -152,7 +152,8 @@ def _crossing(definition) -> list:
 @pytest.fixture(scope="module")
 def kept_apart(regions):
     """Defined with enclaves kept apart (see TestVictoriaIslandConnectors)."""
-    return BP.define_borders(regions, {}, BP.BorderSettings(enclave_mm2=0.0))
+    return BP.define_borders(regions, {}, BP.BorderSettings(enclave_mm2=0.0,
+                                                            gap_fill_mm=0.0))
 
 
 class TestVictoriaIslandConnectors:
@@ -170,7 +171,7 @@ class TestVictoriaIslandConnectors:
     Run with enclaves kept apart (``enclave_mm2=0``): merged into the bar,
     the two crumbs at the bend reshape the corridor there, Define spaces its
     connectors differently, and the corner case these tests are about is
-    never generated at all.
+    never generated at all.  Nor are gaps filled, for the same reason.
     """
 
     def _corner_connector(self, kept_apart):

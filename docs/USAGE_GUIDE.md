@@ -400,8 +400,10 @@ dropped.*
 1. **Set the borders up.** These are the tolerances for coastlines and for
    shared borders, the seam clean-up, the corridor **Width**, **Enclaves** (bits
    of province cut off by the corridor that are smaller than this go into the
-   bar instead of printing loose), and **Bridge** (how wide a gap between a
-   province and a surrounding region the corridor will close).
+   bar instead of printing loose), **Bridge** (how wide a gap between a
+   province and a surrounding region the corridor will close), and **Fill gaps**
+   (inlets in the bar narrower than this are filled, so a bar that meets a
+   broken coast prints solid; 0 leaves them open).
 2. **Define** (D) simplifies every outline together, carves the corridor and
    places the connectors. The report underneath says what it changed and what
    it dropped.

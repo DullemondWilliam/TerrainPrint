@@ -7,6 +7,11 @@ Notable changes to TerrainPrint. The format follows
 
 ### Added
 
+- **Fill gaps**, in the Simplify box on the Borders tab. Where a border met a
+  broken coast, every inlet became a hole or a notch in the border bar: the north
+  end of the Nunavut piece was strands too thin to print. Water in the bar or along
+  its edge narrower than 1.6 mm is now filled when the borders are defined. No land
+  is taken from a province, and 0 turns it off.
 - **Auto Split**, on the Borders tab, adds the fewest splits it can find that make
   every border piece fit the bed. It keeps clear of connectors and junctions,
   never leaves a piece without a connector, and is one step to undo. Placing a

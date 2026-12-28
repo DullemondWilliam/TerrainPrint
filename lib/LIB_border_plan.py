@@ -8,7 +8,8 @@ loaded from.
 
 ``define_borders`` simplifies every region in one topology, carves the
 corridor between them (``LIB_border_regions``), adds the enclaves the
-carving cut off to it and fills its pinholes, and places the dovetail
+carving cut off to it, fills its pinholes and the narrow water a broken coast
+leaves in it, and places the dovetail
 connectors (``LIB_border_connectors``), held to the rules of
 ``LIB_connector_rules``.  A ``BorderDefinition`` then answers the questions
 the editor asks of it while it is worked on -- each connector's fault, the
@@ -227,6 +228,9 @@ class BorderSettings:
     #: share of ``width_mm`` are bridged by the corridor (see
     #: ``LIB_border_regions.bridge_gaps``); 0 bridges none.
     bridge_gap_ratio: float = _shipped("borders.bridge_gap_ratio")
+    #: Water in the bar or along its edge narrower than this is filled (see
+    #: :func:`_fill_gaps`); 0 fills none.
+    gap_fill_mm: float = _shipped("borders.gap_fill_mm")
     connectors: bool = _shipped("borders.connectors")
     lobe_spacing_mm: float = _shipped("borders.lobe_spacing_mm")
     #: The connector's shape.  Height is the lobe layer, and so the depth of
@@ -276,6 +280,7 @@ _BORDER_SETTINGS_KEYS = {
     "width_mm": "borders.width_mm",
     "enclave_mm2": "borders.enclave_mm2",
     "bridge_gap_ratio": "borders.bridge_gap_ratio",
+    "gap_fill_mm": "borders.gap_fill_mm",
     "connectors": "borders.connectors",
     "lobe_spacing_mm": "borders.lobe_spacing_mm",
     "lobe_height_mm": "print.dovetail_mm",
@@ -390,6 +395,8 @@ class BorderDefinition:
     #: (see :func:`_absorb_enclaves`), and their printed area.
     enclaves: int = 0
     enclaves_mm2: float = 0.0
+    #: Printed area of narrow water filled in the bar (:func:`_fill_gaps`).
+    filled_mm2: float = 0.0
     #: The targets merged into one, and which target geometries it was merged
     #: from (see :meth:`land`).
     _land: object = field(default=None, repr=False, compare=False,
@@ -870,6 +877,13 @@ def define_borders(targets: dict, surrounding: dict,
             result, s.enclave_mm2 * mpm ** 2)
         result.enclaves_mm2 = area / mpm ** 2
     if result.border is not None:
+        if s.gap_fill_mm > 0:
+            result.border, area = _fill_gaps(
+                result.border,
+                [*result.targets.values(),
+                 *(result.simplified[n] for n in surround_names)],
+                s.gap_fill_mm * mpm, PINHOLE_MM2 * mpm ** 2)
+            result.filled_mm2 = area / mpm ** 2
         result.border = _fill_pinholes(result.border, result.targets.values(),
                                        PINHOLE_MM2 * mpm ** 2)
 
@@ -1111,6 +1125,29 @@ def _resolve_overlaps(simplified: dict, names: list, originals: dict) -> float:
             if trimmed is not None:
                 simplified[loser] = trimmed
     return total
+
+
+def _fill_gaps(border, land, width_m: float, min_m2: float) -> tuple:
+    """
+    ``border`` with the water in it and along its edge narrower than
+    ``width_m`` filled: ``(border, area filled in m²)``.
+
+    The corridor is carved out of land, so where a border meets a broken
+    coast every inlet is a hole or a notch in the bar.  On Victoria Island
+    the Nunavut bar came out as lace, its tip held by strands under 0.8 mm.
+    Nothing is taken from ``land`` -- the provinces as trimmed, and the
+    surrounding regions -- and fills under ``min_m2``, which only round a
+    corner, are left out.
+    """
+    reach = width_m / 2
+    closed = border.buffer(reach, quad_segs=4).buffer(-reach, quad_segs=4)
+    water = closed.difference(_safe_union(
+        [border, *(geom for geom in land if geom is not None)]))
+    fills = [part for part in _polys(water) if part.area >= min_m2]
+    if not fills:
+        return border, 0.0
+    return (_repair(_safe_union([border, *fills])),
+            sum(part.area for part in fills))
 
 
 def write_borders(definition: BorderDefinition, folder: Path) -> list:

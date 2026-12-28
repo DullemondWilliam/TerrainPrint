@@ -191,6 +191,10 @@ DEFAULTS = {
         # up to this share of the corridor width are bridged, so the bar
         # starts at the province's edge; wider ones -- open sea -- are not.
         "bridge_gap_ratio": 0.5,
+        # Water inside the border bar or along its edge narrower than this
+        # (print-mm) is filled, so a bar that meets a broken coast is solid
+        # rather than lace too thin to print.  0 fills none.
+        "gap_fill_mm": 1.6,
         # Gap between dovetail keys along the corridor.
         "lobe_spacing_mm": 14.0,
         # Whether the corridor carries dovetail connectors at all.

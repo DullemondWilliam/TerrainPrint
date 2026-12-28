@@ -193,6 +193,12 @@ added to the border bar instead of printed loose; an island that was an
 island before carving is never touched.  Specks of hole the carving leaves in
 the bar with no province in them are filled.
 
+*No lace.*  The corridor is carved out of land, so where a border meets a
+broken coast every inlet is a hole or a notch in the bar -- the north end of
+the NWT / Nunavut border was strands under 0.8 mm.  Water in the bar or along
+its edge narrower than **Fill gaps** (``borders.gap_fill_mm``, 1.6 mm) is
+filled; no land is taken from a province.
+
 *A connector belongs to one province.*  A lobe whose far end lands in two
 targets (near a triple junction) has no single pocket to key into, so it is
 dropped and counted (FR-3.7).  So is one whose pocket would run out of its
@@ -539,6 +545,7 @@ SAVED_BORDER_SETTINGS = (
     ("borders.width_mm", "width_spin"),
     ("borders.enclave_mm2", "enclave_spin"),
     ("borders.bridge_gap_ratio", "bridge_spin"),
+    ("borders.gap_fill_mm", "gap_fill_spin"),
     ("borders.connectors", "chk_connectors"),
     ("borders.lobe_spacing_mm", "spacing_spin"),
     ("print.dovetail_mm", "lobe_height_spin"),
@@ -1027,6 +1034,13 @@ class TerrainEditorTester(QMainWindow):
             "not. 0.5 is half the width; 0 bridges nothing "
             "(borders.bridge_gap_ratio).")
         self.bridge_spin.setSingleStep(0.1)
+        self.gap_fill_spin = self._mm_spin(
+            defaults.gap_fill_mm, 0.0, 10.0,
+            "Where a border meets a broken coast, every inlet is a hole or a "
+            "notch in the bar, and what is left can be too thin to print. "
+            "Water in the bar or along its edge narrower than this is filled. "
+            "No land is taken from a province. 0 fills nothing "
+            "(borders.gap_fill_mm).")
         self.chk_connectors = QCheckBox("Place")
         self.chk_connectors.setChecked(defaults.connectors)
         self.chk_connectors.setToolTip(
@@ -1038,7 +1052,7 @@ class TerrainEditorTester(QMainWindow):
         for widget in (self.coast_spin, self.internal_spin, self.min_seg_spin,
                        self.min_angle_spin, self.width_spin,
                        self.enclave_spin, self.bridge_spin,
-                       self.spacing_spin):
+                       self.gap_fill_spin, self.spacing_spin):
             widget.valueChanged.connect(self._invalidate_borders)
         self.chk_connectors.toggled.connect(self._invalidate_borders)
         # The connector's shape.  Unlike the settings above these do not stale
@@ -1247,7 +1261,8 @@ class TerrainEditorTester(QMainWindow):
 
         self.grp_simplify = self._group(
             "Simplify", "Coast (mm)", self.coast_spin,
-            "Shared (mm)", self.internal_spin)
+            "Shared (mm)", self.internal_spin,
+            "Fill gaps (mm)", self.gap_fill_spin)
         self.grp_seams = self._group(
             "Seam clean-up", "Min seg (mm)", self.min_seg_spin,
             "Min angle (°)", self.min_angle_spin)
@@ -1725,7 +1740,7 @@ class TerrainEditorTester(QMainWindow):
         for entry in (self.coast_spin, self.internal_spin, self.min_seg_spin,
                       self.min_angle_spin, self.width_spin,
                       self.enclave_spin, self.bridge_spin,
-                      self.spacing_spin,
+                      self.gap_fill_spin, self.spacing_spin,
                       *self._shape_spins(), self.sel_angle_spin,
                       self.sel_depth_spin, self.res_spin, self.buf_spin,
                       self.cache_spin, self.exag_spin, self.base_spin,
@@ -2227,6 +2242,7 @@ class TerrainEditorTester(QMainWindow):
             width_mm=self.width_spin.value(),
             enclave_mm2=self.enclave_spin.value(),
             bridge_gap_ratio=self.bridge_spin.value(),
+            gap_fill_mm=self.gap_fill_spin.value(),
             connectors=self.chk_connectors.isChecked(),
             lobe_spacing_mm=self.spacing_spin.value(),
             **self._shape_values(), **self._printer_values())
@@ -2339,6 +2355,8 @@ class TerrainEditorTester(QMainWindow):
             if d.enclaves:
                 text += (f", {d.enclaves} enclave(s) "
                          f"({d.enclaves_mm2:.2f} mm²) added to it")
+            if d.filled_mm2:
+                text += f", {d.filled_mm2:.2f} mm² of narrow water filled"
             if s.connectors:
                 text += f", {len(d.lobes)} connector(s)"
                 bad = sum(1 for code in d.faults() if code)
@@ -2504,6 +2522,7 @@ class TerrainEditorTester(QMainWindow):
                               (self.width_spin, s.width_mm),
                               (self.enclave_spin, s.enclave_mm2),
                               (self.bridge_spin, s.bridge_gap_ratio),
+                              (self.gap_fill_spin, s.gap_fill_mm),
                               (self.spacing_spin, s.lobe_spacing_mm),
                               *zip(self._shape_spins(),
                                    (getattr(s, f) for f in SHAPE_FIELDS))):

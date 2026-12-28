@@ -5,6 +5,7 @@
     "coast_tol_mm": 0.3,
     "connectors": true,
     "enclave_mm2": 5.0,
+    "gap_fill_mm": 1.6,
     "height_clearance_mm": 0.0,
     "internal_tol_mm": 0.5,
     "lobe_depth_mm": 3.0,
