@@ -1300,7 +1300,8 @@ class TerrainPrint(QMainWindow):
         try:
             terrain = self.terrain = TerrainEditorTester()
             self._terrain_scale = self.scale_spin.value()
-            terrain.pin_project(self.project.stl_dir, self.project.borders_dir)
+            terrain.pin_project(self.project.stl_dir, self.project.borders_dir,
+                                self.project.background_file)
             self.terrain_column.addWidget(terrain, 1)
             targets, surrounding = self.project.build_files()
             terrain.add_regions(targets, "target")

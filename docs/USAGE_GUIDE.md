@@ -418,6 +418,12 @@ dropped.*
    **Ungroup** (U) dissolves the group shown. **Bambu Settings …**
    (Ctrl+Shift+E) picks a project you have saved in Bambu Studio: see
    [Process All](#process-all).
+   To work from a sketch or a plan, use **Import …** (I) under
+   **Background**: the picture goes behind this map, with the land see-through
+   over it. A world file beside it (`plan.pgw` for `plan.png`, in EPSG:3347
+   metres) places it exactly. Any other picture is fitted round the provinces;
+   line it up with **Size**, **Right** and **Up**. **Show** (H) hides it, and
+   the project remembers it. It is never built.
 7. **Bridge islands (optional).** An island has no border with anything, so
    nothing holds it to the rest of the print. Under **Bridges**, turn on
    **Draw Bridge** (W). Click a point on the island, click across the water

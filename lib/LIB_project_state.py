@@ -11,6 +11,7 @@ folder, though a project can live anywhere.
         preview/            caches, safe to delete
         borders/            the saved borders, connectors and splits
         stl/                the pieces to print
+        background.json     the picture behind the Borders map, if there is one
 
 The inputs stay where they are, because a GeoTIFF runs to gigabytes and the
 source GeoJSONs are never edited: ``project.json`` records their paths.
@@ -27,6 +28,8 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from lib.LIB_background import BACKGROUND_NAME
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +87,10 @@ class Project:
     @property
     def stl_dir(self) -> Path:
         return self.folder / STL_DIR
+
+    @property
+    def background_file(self) -> Path:
+        return self.folder / BACKGROUND_NAME
 
     def cleaned_path(self, source) -> Path:
         """Where the cleaned version of the province at ``source`` is kept."""

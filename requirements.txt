@@ -22,6 +22,9 @@ scipy==1.18.1
 pandas==3.1.2
 matplotlib==3.11.2
 
+# Reads the picture laid behind the map
+pillow==13.0.0
+
 # The editors and harnesses are Qt windows
 PySide6==6.12.1
 

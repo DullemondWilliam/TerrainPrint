@@ -5,6 +5,14 @@ Notable changes to TerrainPrint. The format follows
 
 ## Unreleased
 
+### Added
+
+- **A picture behind the map.** **Import …** under **Background**, on the
+  Borders tab, lays a PNG, JPEG, WebP, BMP or TIFF under the map and draws the
+  land see-through over it. A world file beside the picture places it exactly;
+  any other is fitted round the provinces and can be moved and sized. A project
+  remembers its picture. Nothing is built from it.
+
 ## 0.2.0 — 2026-12-27
 
 ### Changed

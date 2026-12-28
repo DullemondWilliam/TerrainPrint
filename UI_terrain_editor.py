@@ -291,6 +291,13 @@ narrow runs past the coast -- so it is drawn pale and not built.  Click a bridge
 away.  Each is one Undo step, saved with the borders (``bridges.geojson``),
 and kept when the borders are defined again.
 
+*A picture can lie behind the map.*  **Import …** (I) under Background puts a
+picture under the Borders map and draws the land see-through over it
+(**Land %**), so a plan of the splits can be followed.  A world file beside
+the picture places it (``LIB_background``); any other is fitted round the
+provinces and moved with **Size**, **Right** and **Up**.  It changes nothing
+that is built.  In a project it is kept in ``background.json``.
+
 *Pockets need the print CRS.*  Lobes are generated in EPSG:3347 and the solid's
 ``origin_m`` is in whatever CRS the raster stage produced, so pocketing a solid
 built in any other CRS is refused rather than carved in the wrong place.
@@ -315,6 +322,7 @@ from matplotlib.figure import Figure
 from matplotlib.collections import PolyCollection
 from matplotlib.patches import PathPatch
 from matplotlib.path import Path as MplPath
+from matplotlib.transforms import Bbox
 from rasterio.crs import CRS
 from rasterio.enums import Resampling
 from shapely.geometry import LineString, Point
@@ -335,6 +343,9 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 # The Borders stage, the connector rules, the bar and the raster planning are
 # libraries; this file is the window over them.
 from lib.LIB_app_log import start_logging
+from lib.LIB_background import (DEFAULT_LAND, Background, BackgroundError,
+                                load_background, place_picture, read_picture,
+                                save_background)
 from lib.LIB_border_bar import (BarResult, bar_vertex_colours, build_bar,
                                 build_draped_bar, split_at)
 from lib.LIB_border_carry import redefine_borders
@@ -361,6 +372,8 @@ from lib.LIB_project_config import shipped as _shipped
 
 GEOJSON_FILTER = "GeoJSON (*.geojson *.json);;All files (*)"
 GEOTIFF_FILTER = "GeoTIFF (*.tif *.tiff);;All files (*)"
+PICTURE_FILTER = ("Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff);;"
+                  "All files (*)")
 STL_FILTER = "STL (*.stl);;All files (*)"
 
 EDGE_COLOUR = "#1B4F72"     # dark blue outline
@@ -808,6 +821,9 @@ class TerrainEditorTester(QMainWindow):
         self._boundary_is_region = False     #: boundary came from the combo?
         self._output_dir: Path | None = None    #: set by ``pin_project``
         self._saved_borders_dir: Path | None = None
+        self.background: Background | None = None   #: the picture and its place
+        self._background_pixels = None       #: None too if it cannot be read
+        self._background_file: Path | None = None   #: where a host keeps it
         # Connector editing: undo/redo hold whole lobe lists, the press is in
         # screen pixels, the drag is the index of the lobe being moved.
         self._selected_split: int | None = None   #: the split clicked
@@ -1183,10 +1199,52 @@ class TerrainEditorTester(QMainWindow):
             "Print groups", self.btn_group, self.group_combo,
             self.btn_ungroup, self.btn_bambu)
 
+        # -- the picture behind the map --------------------------------------
+        self.btn_background = self._button("Import …",
+                                           self.choose_background)
+        self.btn_background.setToolTip(
+            "Lay a picture behind this map, to work from: a sketch, or a plan "
+            "of the splits. Only looked at; nothing is built from it. A world "
+            "file beside it (plan.pgw for plan.png, in EPSG:3347) places it "
+            "exactly; any other picture is fitted round the provinces.")
+        self.btn_background_show = self._button("Show", None)
+        self.btn_background_show.setCheckable(True)
+        self.btn_background_show.setToolTip("Show or hide the picture.")
+        self.btn_background_clear = self._button("Remove",
+                                                 self.remove_background)
+        self.btn_background_clear.setToolTip(
+            "Take the picture off the map. Its file is left alone.")
+        self.land_spin = self._spin(
+            0, 100, DEFAULT_LAND, 0,
+            "How solid the land is drawn over the picture: 100 hides it but "
+            "for the sea, 0 leaves only the outlines and the bar.")
+        self.land_spin.setSingleStep(10)
+        self.background_size_spin = self._spin(
+            1, 1000, 100, 1, "The picture's size, against where it was put.")
+        self.background_right_spin = self._spin(
+            -20_000, 20_000, 0, 0,
+            "Move the picture right, in km on the ground. At 1:10,000,000, "
+            "10 km is 1 mm of print.")
+        self.background_up_spin = self._spin(
+            -20_000, 20_000, 0, 0, "Move the picture up, in km on the ground.")
+        for spin in (self.background_right_spin, self.background_up_spin):
+            spin.setSingleStep(10)
+        self.grp_background = self._group(
+            "Background", self.btn_background, self.btn_background_show,
+            self.btn_background_clear, "Land (%)", self.land_spin,
+            "Size (%)", self.background_size_spin,
+            "Right (km)", self.background_right_spin,
+            "Up (km)", self.background_up_spin)
+        self.btn_background_show.toggled.connect(self._on_background_controls)
+        for spin in self._background_spins():
+            spin.valueChanged.connect(self._on_background_controls)
+        self._sync_background()
+
         # One job a row: row 1 defines the borders (and saves and loads
         # them, and draws the bridges Define cannot make); row 2 is the bar -- how wide, what it takes in, where it is
         # cut; row 3 is the connectors on it, where they go and what shape
-        # they are; row 4 is editing them by hand, and the one selected.
+        # they are; row 4 is editing them by hand, and the one selected;
+        # row 5 is the picture behind the map.
         borders_page = QWidget()
         borders_layout = QVBoxLayout(borders_page)
         borders_layout.setContentsMargins(4, 4, 4, 4)   # docs/UI_GUIDE.md §1
@@ -1201,6 +1259,7 @@ class TerrainEditorTester(QMainWindow):
         borders_layout.addLayout(self._row(self.grp_by_hand,
                                            self.grp_selected,
                                            self.grp_print_groups))
+        borders_layout.addLayout(self._row(self.grp_background))
         borders_layout.addWidget(self.border_report)
 
         # -- stage 3: STL -- the original harness ----------------------------
@@ -1549,6 +1608,7 @@ class TerrainEditorTester(QMainWindow):
                       self.sel_depth_spin, self.res_spin, self.buf_spin,
                       self.cache_spin, self.exag_spin, self.base_spin,
                       self.floor_spin, self.tri_spin, self.simplify_spin,
+                      *self._background_spins(),
                       self.crs_combo.lineEdit()):
             entry.installEventFilter(self)
 
@@ -1632,7 +1692,8 @@ class TerrainEditorTester(QMainWindow):
                 self.grp_seams, self.grp_corridor, self.grp_borders,
                 self.grp_connectors, self.grp_shape, self.grp_fit,
                 self.grp_by_hand, self.grp_selected, self.grp_splits,
-                self.grp_bridges, self.grp_print_groups, self.grp_province,
+                self.grp_bridges, self.grp_print_groups,
+                self.grp_background, self.grp_province,
                 self.grp_warp, self.grp_cut, self.grp_solid,
                 self.grp_everything, self.grp_bar)
 
@@ -1720,6 +1781,9 @@ class TerrainEditorTester(QMainWindow):
                 (self.btn_bambu, "Ctrl+Shift+E"),
                 (self.btn_group, "G"),
                 (self.btn_ungroup, "U"),
+                (self.btn_background, "I"),
+                (self.btn_background_show, "H"),
+                (self.btn_background_clear, "Shift+I"),
         ):
             widget.setShortcut(QKeySequence(sequence))
             self._hint(widget, widget.shortcut())
@@ -1759,18 +1823,23 @@ class TerrainEditorTester(QMainWindow):
         """Whether a worker is running, which must not be destroyed."""
         return self._thread is not None
 
-    def pin_project(self, output_dir, borders_dir) -> None:
+    def pin_project(self, output_dir, borders_dir,
+                    background_file=None) -> None:
         """
         Hand the inputs and the output folders to a host window.
 
         The host adds the regions and the DEM, so the buttons that would add
         others are hidden, keys and all. Process All writes to ``output_dir``
-        with no dialog, and the other saves start there.
+        with no dialog, and the other saves start there.  The picture behind
+        the map is read from ``background_file``, and kept there.
         """
         self._output_dir = Path(output_dir)
         self._saved_borders_dir = Path(borders_dir)
         self.grp_dem.hide()
         self.grp_regions.hide()
+        if background_file is not None:
+            self._background_file = Path(background_file)
+            self._reopen_background()
 
     def _update_title(self) -> None:
         name = self.raster_path.name if self.raster_path else "(no file)"
@@ -1875,6 +1944,123 @@ class TerrainEditorTester(QMainWindow):
             # Legitimate (an island), but it gets no seam, so say so.
             text += f" Touching nothing, so no corridor: {', '.join(lonely)}."
         return text + " Set the tolerances and click ‘Define Borders’."
+
+    # -- stage 2: the picture behind the map ----------------------------------
+    def _background_spins(self) -> tuple:
+        return (self.land_spin, self.background_size_spin,
+                self.background_right_spin, self.background_up_spin)
+
+    def choose_background(self) -> None:
+        start = (self.background.path.parent if self.background is not None
+                 else self._background_file.parent
+                 if self._background_file is not None else Path.cwd())
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import a background picture", str(start), PICTURE_FILTER)
+        if path:
+            self.import_background(path)
+
+    def import_background(self, path) -> bool:
+        """Lay the picture at ``path`` behind the map; False if it cannot be."""
+        shapes = [*self.targets.values()] or [*self.surrounding.values()]
+        if not shapes:
+            self.status.setText("Add provinces first: a background is placed "
+                                "against them.")
+            return False
+        try:
+            pixels, size = read_picture(path)
+        except BackgroundError as exc:
+            log.exception("Background not read")
+            QMessageBox.warning(self, "Background not imported", str(exc))
+            return False
+        boxes = np.array([geom.bounds for geom in shapes])
+        self._background_pixels = pixels
+        self.background, placed = place_picture(
+            path, size, (*boxes[:, :2].min(axis=0), *boxes[:, 2:].max(axis=0)))
+        self._sync_background()
+        kept = self._keep_background()
+        if self._showing_borders():
+            self._draw_borders()
+        if kept:
+            self.status.setText(f"{Path(path).name} is behind the map, " + (
+                "placed by its world file." if placed else
+                "fitted round the provinces. Move it with Size, Right and Up."))
+        return True
+
+    def _reopen_background(self) -> None:
+        """Pick up the picture the project keeps, if it is still there."""
+        self.background = load_background(self._background_file)
+        self._background_pixels = None
+        if self.background is not None:
+            try:
+                self._background_pixels, _ = read_picture(self.background.path)
+            except BackgroundError as exc:      # its place is kept for later
+                log.warning("Background not shown: %s", exc)
+                self.btn_background_show.setToolTip(
+                    f"Not shown. {exc}\n\nShortcut: H")
+        self._sync_background()
+
+    def remove_background(self) -> None:
+        self.background = self._background_pixels = None
+        self._sync_background()
+        if self._keep_background():
+            self.status.setText("Took the picture off the map.")
+        if self._showing_borders():
+            self._draw_borders()
+
+    def _keep_background(self) -> bool:
+        """Write the picture's place to the project; False if that failed."""
+        if self._background_file is not None:
+            try:
+                save_background(self._background_file, self.background)
+            except OSError as exc:
+                log.exception("Background not kept")
+                self.status.setText("The background was not saved in the "
+                                    f"project: {exc}")
+                return False
+        return True
+
+    def _sync_background(self) -> None:
+        """Set the controls to the picture there is, without them answering."""
+        there = self.background
+        shown = there or Background(Path(), (0, 0, 1, 1), show=False)
+        self.btn_background_clear.setEnabled(there is not None)
+        controls = (self.btn_background_show, *self._background_spins())
+        for control, value in zip(controls, (
+                shown.show, shown.land, shown.size, shown.right_km,
+                shown.up_km)):
+            control.blockSignals(True)
+            (control.setChecked if control is self.btn_background_show
+             else control.setValue)(value)
+            control.blockSignals(False)
+            control.setEnabled(self._background_pixels is not None)
+
+    def _on_background_controls(self, *_) -> None:
+        if self.background is None:
+            return
+        self.background = replace(
+            self.background, show=self.btn_background_show.isChecked(),
+            land=self.land_spin.value(), size=self.background_size_spin.value(),
+            right_km=self.background_right_spin.value(),
+            up_km=self.background_up_spin.value())
+        self._keep_background()
+        if self._showing_borders():
+            self._draw_borders()
+
+    def _draw_background(self) -> float:
+        """Lay the picture under the map; returns the land's opacity over it."""
+        if (self.background is None or self._background_pixels is None
+                or not self.background.show):
+            return 1.0
+        ax = self.ax
+        image = ax.imshow(self._background_pixels, zorder=0, origin="upper",
+                          extent=self.background.extent)
+        # Not counted into the map's extent, so a big picture cannot shrink
+        # the map: the provinces alone say what the full view is.
+        image.sticky_edges.x.clear()
+        image.sticky_edges.y.clear()
+        ax.dataLim.set_points(Bbox.null().get_points())
+        ax.ignore_existing_data_limits = True
+        return self.background.land / 100
 
     # -- stage 2: borders ---------------------------------------------------
     def border_settings(self) -> BorderSettings:
@@ -3989,17 +4175,19 @@ class TerrainEditorTester(QMainWindow):
         if d is None:
             self._clear_ax(ax, f"As imported — {len(self.targets)} to print, "
                                f"{len(self.surrounding)} surrounding")
+            land = self._draw_background()
             for geom in self.surrounding.values():
-                self._fill(ax, geom, SURROUND_COLOUR)
+                self._fill(ax, geom, SURROUND_COLOUR, alpha=land)
             for geom in self.targets.values():
-                self._fill(ax, geom, KEEP_COLOUR)
+                self._fill(ax, geom, KEEP_COLOUR, alpha=land)
         else:
             self._clear_ax(ax, self._borders_title())
+            land = self._draw_background()
             for name, geom in d.simplified.items():
                 if name not in d.targets:
-                    self._fill(ax, geom, SURROUND_COLOUR)
+                    self._fill(ax, geom, SURROUND_COLOUR, alpha=land)
             for geom in d.targets.values():
-                self._fill(ax, geom, KEEP_COLOUR)
+                self._fill(ax, geom, KEEP_COLOUR, alpha=land)
             if d.border is not None:
                 self._fill(ax, d.border, CORRIDOR_COLOUR, alpha=0.85)
             self._lobe_artists = self._lobe_layer()
