@@ -37,6 +37,10 @@ tagged yet; `pyproject.toml` carries 0.1.0.
   bridges and print groups go back where they still fit. A connector you placed
   that no longer fits is kept, in red, to fix or delete. `connectors.geojson`
   now records which connectors were placed by hand (`by_hand`).
+- **A review of the connectors you change.** Saved borders keep where Define put
+  each connector (`connector_defaults.geojson`), and
+  `python -m lib.LIB_connector_overrides` says how many were kept, moved,
+  removed or added, and what those places have in common.
 - **A log file for each window**, in `logs/`: warnings, and the full traceback
   of the errors the windows report or that nothing caught.
 - Where the elevation model comes from (NRCan's MRDEM), with the QGIS steps

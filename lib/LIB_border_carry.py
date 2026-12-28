@@ -32,7 +32,7 @@ from shapely.geometry import LineString, Point
 from lib.LIB_border_bar import split_at
 from lib.LIB_border_connectors import lobe_at, lobe_pose
 from lib.LIB_border_plan import PrintGroup, bridge_shape, define_borders
-from lib.LIB_connector_rules import _OWNER_FRAC, _standing_lobes
+from lib.LIB_connector_rules import _standing_lobes, owner_of
 
 #: How far an edge may have moved, in corridor widths, and still be taken for
 #: the same edge.
@@ -115,6 +115,7 @@ def carry_over(old, new) -> CarryReport:
         added = _stand(_wanted(fresh, old, new, gaps), new)
         new.lobes = new.lobes + added
         new.placed = [_anchor(lobe, new) for lobe in kept + added]
+        new.proposed = _proposed(old, new)
         removals_lost = _carry_removals(old, new)
     return CarryReport(
         by_hand=mine, misfits=sum(1 for code in new.faults()[:mine] if code),
@@ -136,19 +137,6 @@ def _anchor(lobe, definition) -> tuple:
     """Where ``lobe`` meets the corridor edge."""
     return lobe_pose(lobe, definition.corridor(),
                      definition.settings.connector_params())[:2]
-
-
-def _owner(lobe, definition):
-    """The name of the province ``lobe`` reaches furthest into, or None."""
-    reach = lobe.difference(definition.corridor())
-    best, most = None, _OWNER_FRAC * lobe.area
-    for name, geom in definition.targets.items():
-        if geom is None or not reach.intersects(geom):
-            continue
-        area = reach.intersection(geom).area
-        if area > most:
-            best, most = name, area
-    return best
 
 
 def _direction(lobe) -> tuple:
@@ -180,7 +168,7 @@ def _follow(lobe, old, new):
     across = LineString([(x - nx * reach, y - ny * reach),
                          (x + nx * reach, y + ny * reach)])
     here = Point(x, y)
-    owner = _owner(lobe, old)
+    owner = owner_of(lobe, old)
     if owner is not None and owner not in new.targets:
         return None
     crossings = across.intersection(new.corridor().boundary)
@@ -194,7 +182,7 @@ def _follow(lobe, old, new):
             continue
         mx, my = _direction(moved)
         if mx * ux + my * uy > 0 and (owner is None
-                                      or _owner(moved, new) == owner):
+                                      or owner_of(moved, new) == owner):
             return moved
     return None
 
@@ -229,11 +217,11 @@ def _wanted(fresh, old, new, gaps) -> list:
     spacing = new.settings.lobe_spacing_mm * new.settings.mpm
     edge = old.corridor().boundary
     gaps = [Point(xy) for xy in gaps]
-    held = [(_owner(lobe, new), Point(_anchor(lobe, new)))
+    held = [(owner_of(lobe, new), Point(_anchor(lobe, new)))
             for lobe in new.lobes]
     out = []
     for lobe in fresh:
-        at, owner = Point(_anchor(lobe, new)), _owner(lobe, new)
+        at, owner = Point(_anchor(lobe, new)), owner_of(lobe, new)
         before = old.targets.get(owner)
         known = (before is not None and edge.distance(at) <= reach
                  and before.distance(at) <= reach)
@@ -243,6 +231,26 @@ def _wanted(fresh, old, new, gaps) -> list:
                for side, point in held):
             continue
         out.append(lobe)
+    return out
+
+
+def _proposed(old, new):
+    """Where Define's connectors were before anyone touched them: those now
+    standing, and those of ``old`` that were taken away or moved by hand,
+    where their edge is still there.  None if ``old`` did not record them."""
+    if old.proposed is None:
+        return None
+    near = 1e-3 * old.settings.mpm
+    p = old.settings.connector_params()
+    standing = [Point(xy) for xy in old.placed_now()]
+    out = list(new.placed)
+    for x, y in old.proposed:
+        if any(Point(x, y).distance(spot) <= near for spot in standing):
+            continue                    # Define's still: in new.placed, if kept
+        lobe = lobe_at(old.border, x, y, p)
+        moved = None if lobe is None else _follow(lobe, old, new)
+        if moved is not None:
+            out.append(_anchor(moved, new))
     return out
 
 

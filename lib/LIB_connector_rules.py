@@ -197,6 +197,19 @@ def _owners(lobe, border, targets) -> int:
                and reach.intersection(geom).area > _OWNER_FRAC * lobe.area)
 
 
+def owner_of(lobe, definition):
+    """The name of the province ``lobe`` reaches furthest into, or None."""
+    reach = lobe.difference(definition.corridor())
+    best, most = None, _OWNER_FRAC * lobe.area
+    for name, geom in definition.targets.items():
+        if geom is None or not reach.intersects(geom):
+            continue
+        area = reach.intersection(geom).area
+        if area > most:
+            best, most = name, area
+    return best
+
+
 def place_connector(definition: BorderDefinition, x: float, y: float,
                     ignore: int | None = None, angle_deg: float = 0.0,
                     scale: float = 1.0, allow_faults: bool = False):

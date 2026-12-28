@@ -41,6 +41,7 @@ def old(made):
     d = copy.copy(made)
     d.lobes, d.placed, d.splits = list(made.lobes), list(made.placed), []
     d.removed, d.bridges, d.groups = [], [], []
+    d.proposed = list(made.proposed)
     return d
 
 

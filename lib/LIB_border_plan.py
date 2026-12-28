@@ -61,6 +61,8 @@ BORDER_SETTINGS_NAME = "borders_settings.json"
 SPLITS_NAME = "splits.geojson"
 #: Where the pieces taken out of the bar are saved, as a point in each.
 REMOVED_NAME = "removed_pieces.geojson"
+#: Where Define put its connectors is saved, before any was changed by hand.
+DEFAULTS_NAME = "connector_defaults.geojson"
 #: Where the print groups are saved beside a Borders folder.
 GROUPS_NAME = "print_groups.json"
 #: Where the bridges are saved beside a Borders folder: each the line drawn,
@@ -341,6 +343,10 @@ class BorderDefinition:
     #: Where Define's own connectors meet the corridor edge, as (x, y): how
     #: :meth:`by_hand` tells them from the user's.
     placed: list = field(default_factory=list)
+    #: The same, for every one Define placed, whatever became of it: what
+    #: ``LIB_connector_overrides`` reads the user's changes against.  None
+    #: for a folder saved before these were recorded.
+    proposed: list = None
     #: The folder it was read back from (:func:`read_borders`), or "" when
     #: Define made it.
     loaded_from: str = ""
@@ -480,6 +486,12 @@ class BorderDefinition:
                    and len(spots.query(Point(x, y), "dwithin", near)) > 0)
             out.append(not own)
         return out
+
+    def placed_now(self) -> list:
+        """Where Define's own connectors stand, those by hand left out."""
+        p = self.settings.connector_params()
+        return [lobe_pose(lobe, self.border, p)[:2]
+                for lobe, hand in zip(self.lobes, self.by_hand()) if not hand]
 
     def _check_fault_key(self) -> None:
         """Forget every measurement made under other settings, another
@@ -859,6 +871,7 @@ def define_borders(targets: dict, surrounding: dict,
         result.placed = [lobe_pose(lobe, result.border,
                                    s.connector_params())[:2]
                          for lobe in result.lobes]
+        result.proposed = list(result.placed)
         result.lobes_dropped = sum(result.drop_reasons.values())
     return result
 
@@ -1010,6 +1023,10 @@ def read_borders(folder: Path, settings: "BorderSettings | None" = None):
             result.placed = [
                 lobe_pose(lobe, border, p)[:2] for lobe, hand
                 in zip(result.lobes, frame["by_hand"]) if not hand]
+    defaults = folder / DEFAULTS_NAME
+    if defaults.exists():
+        result.proposed = [(point.x, point.y) for point
+                           in read(defaults).geometry]
     splits = folder / SPLITS_NAME
     if splits.exists():
         result.splits = [LineString(geom.coords)
@@ -1124,6 +1141,16 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
         written.append(connectors)
     elif connectors.exists():
         connectors.unlink()      # a stale set would key into nothing
+    # Written even with none in it: that Define placed none is known too.
+    defaults = folder / DEFAULTS_NAME
+    if d.proposed is not None:
+        gpd.GeoDataFrame(
+            {"name": [f"default_{i}" for i in range(1, len(d.proposed) + 1)]},
+            geometry=[Point(xy) for xy in d.proposed], crs=EPSG_WORKING,
+        ).to_crs(default_crs).to_file(defaults, driver="GeoJSON")
+        written.append(defaults)
+    elif defaults.exists():
+        defaults.unlink()
     for name, geom in d.targets.items():
         write(name, geom, default_crs,
               folder / f"name_{_safe_name(name)}.geojson")

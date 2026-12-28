@@ -204,6 +204,19 @@ Borders saved before this was added do not record who placed each connector, so
 all of theirs count as yours. Only **Reload Provinces** does this: changing a
 border setting and pressing **Define Borders** still starts the connectors afresh.
 
+**What you changed.** Saved borders also keep where Define put each connector, so
+your changes can be used to improve the defaults. To see them for every project:
+
+```powershell
+.\.venv\Scripts\python.exe -m lib.LIB_connector_overrides
+```
+
+It lists the border settings you changed, how many connectors you kept,
+adjusted, removed and added, and how those places differ: how near a junction,
+the bar's open end or the next connector, and how much the edge bends. It changes
+nothing and sends nothing anywhere. Name project folders after the command to
+review only those.
+
 The two editors work the same way:
 
 - Every button has a keyboard shortcut, named at the end of its tooltip. A key

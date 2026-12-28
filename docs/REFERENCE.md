@@ -34,6 +34,7 @@ TerrainPrint/
 │   ├── LIB_border_regions.py          # Carve the border corridor out of the regions
 │   ├── LIB_border_simplification.py   # Simplify every outline in one topology (TopoJSON)
 │   ├── LIB_border_split.py            # Bed fit at any angle; split a border STL to the bed
+│   ├── LIB_connector_overrides.py     # What was changed of Define's connectors, for better defaults
 │   ├── LIB_connector_rules.py         # The rules a connector is held to; moving, turning, sizing one
 │   ├── LIB_geotiff_clip.py            # Clip a DEM to a province
 │   ├── LIB_island_bridges.py          # Join islands with straight bridges of a set printed width
