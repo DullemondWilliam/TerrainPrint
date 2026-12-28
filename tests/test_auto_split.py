@@ -70,7 +70,8 @@ class TestAutoSplit:
         assert len(found.splits) == 1 and len(after.pieces()) == 2
 
     def test_every_split_is_needed(self, defined):
-        _, after = split(on_bed(defined, 45))
+        d = on_bed(defined, 45)
+        after = replace(d, splits=AS.fit_splits(d).splits)
         for i in range(len(after.splits)):
             fewer = replace(after, splits=after.splits[:i] + after.splits[i + 1:])
             assert not sound(fewer)
@@ -110,6 +111,45 @@ class TestAutoSplit:
         d.settings = replace(d.settings, connectors=False)
         found, after = split(d)
         assert found.splits and not after.too_big()
+
+
+class TestSavingAPlate:
+    @staticmethod
+    def plates(d):
+        parts, held = d.pieces(), d.piece_lobes()
+        return AS._plates(d, [AS._outline(d, parts[i], held[i])
+                              for i in AS._loose(d)], None)
+
+    @pytest.fixture(scope="class")
+    def saved(self, defined):
+        """The first bed the T's pieces fit, but on more plates than with a
+        split more."""
+        for bed in (45, 50, 55, 60, 65, 70):
+            d = on_bed(defined, bed)
+            found = AS.auto_split(d)
+            if found.saving:
+                return d, found
+        pytest.fail("no bed where a split saves a plate")
+
+    def test_the_split_saves_a_plate(self, saved):
+        d, found = saved
+        fitted = replace(d, splits=AS.fit_splits(d).splits)
+        after = replace(d, splits=list(found.splits))
+        assert len(found.splits) == len(fitted.splits) + found.saving
+        assert self.plates(after) <= self.plates(fitted) - found.saving
+        assert sound(after)
+
+    def test_no_piece_hangs_by_one_connector_for_it(self, saved):
+        d, found = saved
+        fitted = replace(d, splits=AS.fit_splits(d).splits)
+        after = replace(d, splits=list(found.splits))
+        assert min(map(len, after.piece_lobes())) \
+            >= min(2, *map(len, fitted.piece_lobes()))
+
+    def test_pressed_again_it_adds_nothing(self, saved):
+        d, found = saved
+        again = AS.auto_split(replace(d, splits=list(found.splits)))
+        assert not again.splits and not again.saving
 
 
 class TestButton:

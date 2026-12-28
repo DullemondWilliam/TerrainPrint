@@ -22,13 +22,13 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
-from scipy.spatial import ConvexHull
-from shapely.geometry import MultiPoint, box
+from shapely.geometry import MultiPoint
 from shapely.ops import unary_union
 
-from lib.LIB_border_split import BED_TURN_STEP_DEG, bed_turn
+from lib.LIB_border_split import bed_turn
 from lib.LIB_map_colours import colour_map, neighbours
-from lib.LIB_nesting import footprint, nest
+from lib.LIB_nesting import (PIECE_GAP_MM, clear_turn, footprint,
+                             hull_points, nest)
 from lib.LIB_print_group import (BORDER_COLOUR, BORDER_PART, PROVINCE_COLOURS,
                                  GroupPart, _to_group)
 from lib.LIB_threemf import Part, Plate, PlateObject, write_bambu_plates
@@ -38,8 +38,6 @@ EVERYTHING_NAME = "everything.3mf"
 MAP_COLOURS = 4
 #: The most plates Bambu Studio opens.
 MAX_PLATES = 36
-#: Kept clear between two pieces of bar on one plate (mm).
-PIECE_GAP_MM = 5.0
 #: The largest share of the bed a printer can be keeping for itself.
 MAX_RESERVED = 0.25
 #: Provinces with no corridor between them meet within this (print-mm).
@@ -137,36 +135,6 @@ def _turn(parts, usable: float) -> float:
     return bed_turn(points, usable) or 0.0
 
 
-def _outline(points) -> np.ndarray:
-    """The corners of the convex hull of plan ``points``: all that fitting a
-    bed depends on."""
-    points = np.asarray(points, dtype=float)[:, :2]
-    return points[ConvexHull(points).vertices]
-
-
-def _clear_turn(outline, bed, usable: float, reserved=None) -> float | None:
-    """The angle, as :func:`bed_turn` means it, at which ``outline`` fits the
-    middle of the bed clear of ``reserved``, or None.  The least turn there is,
-    so the map stays the way up it can."""
-    angles = np.arange(0.0, 360.0, BED_TURN_STEP_DEG)
-    angles = angles[np.argsort(np.minimum(angles, 360 - angles), kind="stable")]
-    cos, sin = np.cos(np.radians(angles)), np.sin(np.radians(angles))
-    u = np.outer(cos, outline[:, 0]) + np.outer(sin, outline[:, 1])
-    v = np.outer(cos, outline[:, 1]) - np.outer(sin, outline[:, 0])
-    fits = np.flatnonzero(np.maximum(np.ptp(u, axis=1), np.ptp(v, axis=1))
-                          <= usable * (1 + 1e-9))
-    if reserved is None:
-        return float(angles[fits[0]]) if len(fits) else None
-    keep_out = box(*reserved)
-    for i in fits:
-        laid = np.column_stack([
-            side[i] - (side[i].min() + side[i].max()) / 2 + middle / 2
-            for side, middle in ((u, bed[0]), (v, bed[1]))])
-        if not MultiPoint(laid).convex_hull.intersects(keep_out):
-            return float(angles[i])
-    return None
-
-
 def part_islands(mesh, bed, usable: float, reserved=None) -> list:
     """
     ``mesh`` as the meshes to print one to a plate: itself if it fits the bed
@@ -177,12 +145,12 @@ def part_islands(mesh, bed, usable: float, reserved=None) -> list:
     the map; of the directions that need the fewest plates, the one with the
     widest water between them.  An island too big by itself has its own plate.
     """
-    if _clear_turn(_outline(mesh.vertices), bed, usable, reserved) is not None:
+    if clear_turn(hull_points(mesh.vertices), bed, usable, reserved) is not None:
         return [mesh]
     islands = mesh.split(only_watertight=False)
     if len(islands) < 2:
         return [mesh]
-    outlines = [_outline(i.vertices) for i in islands]
+    outlines = [hull_points(i.vertices) for i in islands]
     best = None
     for angle in np.arange(0.0, 360.0, SWEEP_STEP_DEG):
         way = (math.cos(math.radians(angle)), math.sin(math.radians(angle)))
@@ -190,9 +158,9 @@ def part_islands(mesh, bed, usable: float, reserved=None) -> list:
         lows, highs = [a.min() for a in along], [a.max() for a in along]
         plates, held = [], None
         for i in sorted(range(len(islands)), key=lambda i: lows[i] + highs[i]):
-            both = outlines[i] if held is None else _outline(
+            both = outlines[i] if held is None else hull_points(
                 np.vstack((held, outlines[i])))
-            if held is None or _clear_turn(both, bed, usable, reserved) is None:
+            if held is None or clear_turn(both, bed, usable, reserved) is None:
                 plates.append([])
                 both = outlines[i]
             plates[-1].append(i)
@@ -216,7 +184,7 @@ def _place(item, x: float, y: float) -> PlateObject:
 
 
 def _centred(name, parts, bed, usable: float, reserved=None) -> Plate:
-    angle = _clear_turn(_outline(np.vstack(
+    angle = clear_turn(hull_points(np.vstack(
         [np.asarray(p.mesh.vertices)[:, :2] for p in parts])),
         bed, usable, reserved)
     item = _laid(name, parts, _turn(parts, usable) if angle is None else angle)
@@ -241,7 +209,7 @@ def pack(items, bed, usable: float, reserved=None) -> list:
     taken = None if reserved is None else (
         reserved[0] - left, reserved[1] - bottom,
         reserved[2] - left, reserved[3] - bottom)
-    turns = [_clear_turn(_outline(np.vstack([np.asarray(p.mesh.vertices)[:, :2]
+    turns = [clear_turn(hull_points(np.vstack([np.asarray(p.mesh.vertices)[:, :2]
                                              for p in parts])),
                          bed, usable, reserved) for _, parts in items]
     nested, alone = nest([_covered(parts) for _, parts in items], usable,

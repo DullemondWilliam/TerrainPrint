@@ -270,8 +270,8 @@ top is flat at that thickness.  Changing any of those settings stales a draped
 bar.
 
 *The bar is cut where you plan it.*  **Auto Split** (Shift+X) adds the fewest
-splits that bring every piece down to the bed (``LIB_auto_split``), as one Undo
-step, keeping those already there.  **Edit Splits** (X) on
+splits that bring every piece down to the bed (``LIB_auto_split``), and one more
+where that saves a whole plate, as one Undo step, keeping those already there.  **Edit Splits** (X) on
 the Borders tab puts a split straight across the corridor where you click;
 click one to select it, and **Remove** (Backspace) takes it away.  Each is one
 Undo step, saved and loaded with the borders (``splits.geojson``), and Define
@@ -378,6 +378,7 @@ from lib.LIB_border_plan import (EPSG_WORKING, SHAPE_FIELDS, Bridge,
 from lib.LIB_connector_rules import (FAULT_COUNTS, STANDING_FAULTS,
                                      angle_toward, connector_pose, handle_at,
                                      place_connector, reshape_connectors)
+from lib.LIB_print_plates import reserved_area
 from lib.LIB_print_all import (PREVIOUS_DIR, build_terrain, outputs, prepare_dem,
                                print_all)
 from lib.LIB_raster_plan import (finest_res, needs_resample, needs_warp,
@@ -1145,9 +1146,10 @@ class TerrainEditorTester(QMainWindow):
                                            enabled=False)
         self.btn_auto_split.setToolTip(
             "Add the fewest splits that make every border piece fit the bed, "
+            "and one more where that saves a whole plate, "
             "clear of the connectors and junctions. Each piece keeps at least "
             "one connector. Splits already there stay, and one Undo takes "
-            "these away again. Takes a few seconds on a large map.")
+            "these away again. Can take half a minute on a large map.")
         self.btn_remove_split = self._button("Remove", self.remove_split,
                                              enabled=False)
         self.btn_remove_split.setToolTip("Remove the selected split.")
@@ -3032,16 +3034,23 @@ class TerrainEditorTester(QMainWindow):
         return True
 
     def auto_split(self) -> None:
-        """Add the splits that make every piece fit the bed."""
+        """Add the splits that make every piece fit the bed, and any that
+        save a plate."""
         if self._thread is not None or not self.splits_editable():
-            return
-        if not self.borders.too_big():
-            self.status.setText("Every border piece fits the bed already: no "
-                                "splits needed.")
             return
         self._set_busy(True)
         self.status.setText("Finding where to split the bar …")
-        self._launch(CallWorker(auto_split, self.borders), self._on_auto_split)
+        self._launch(CallWorker(auto_split, self.borders,
+                                self._reserved_area()), self._on_auto_split)
+
+    def _reserved_area(self):
+        """The part of the bed the printer keeps for itself, or None where no
+        Bambu Studio project says."""
+        settings = self._bambu_settings()
+        if settings is None:
+            return None
+        bed = self.border_settings().bed_mm
+        return reserved_area(settings, (bed, bed))
 
     def _on_auto_split(self, result) -> None:
         self._teardown_thread()
@@ -3050,11 +3059,17 @@ class TerrainEditorTester(QMainWindow):
                 "is no clear place to split them. Move a connector out of the "
                 "way, or split them by hand." if result.left else "")
         if not result.splits:
-            self.status.setText(f"No splits added.{left}")
+            self.status.setText(
+                f"No splits added.{left}" if left else
+                "Every border piece fits the bed already, and one more split "
+                "would not save a plate: no splits added.")
             return
+        saving = (f" {result.saving} of them only to save "
+                  f"{'a plate' if result.saving == 1 else 'plates'}."
+                  if result.saving else "")
         self._commit_splits(self.borders.splits + result.splits,
-                            f"Added {len(result.splits)} split(s).{left}",
-                            selected=None)
+                            f"Added {len(result.splits)} split(s).{saving}"
+                            f"{left}", selected=None)
 
     def remove_split(self) -> None:
         index = self._selected_split

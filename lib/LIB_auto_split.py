@@ -20,6 +20,11 @@ A piece is never left with no connector: nothing would hold it, so it would not
 be built, and the map would have a gap there.  One with a single connector is
 avoided.  Splits already placed are kept.
 
+Once every piece fits, one more split is worth making where it saves a whole
+plate: two sprawling pieces can each fit the bed and still not share it.  The
+pieces are packed as ``everything.3mf`` packs them (``LIB_nesting``), and a
+split is added only if they then take a plate fewer.
+
 Pure (no Qt).
 """
 
@@ -28,11 +33,13 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
 import numpy as np
-from shapely import STRtree
+from shapely import STRtree, affinity
+from shapely.geometry import MultiPoint
 from shapely.ops import polygonize, unary_union
 
 from lib.LIB_border_bar import split_at
 from lib.LIB_border_split import bed_turn
+from lib.LIB_nesting import PIECE_GAP_MM, TRIES, clear_turn, hull_points, nest
 
 #: How far apart along the bar's edge a place for a split is looked for (mm).
 STEP_MM = 3.0
@@ -44,6 +51,11 @@ SWEEP_STEP_DEG = 15.0
 CLEAR_MM = 3.0
 #: What a piece held by a single connector counts as, in splits.
 WEAK_COST = 0.5
+#: How many pieces, the most sprawling first, a split to save a plate is looked
+#: for in; how many places are tried; and how many layouts for each.
+SAVING_PIECES = 2
+SAVING_PLACES = 40
+SAVING_TRIES = 6
 
 
 @dataclass
@@ -52,6 +64,8 @@ class AutoSplit:
     splits: list = field(default_factory=list)
     #: Pieces still too big for the bed.
     left: int = 0
+    #: How many of ``splits`` were made only to save a plate.
+    saving: int = 0
 
 
 @dataclass
@@ -225,7 +239,7 @@ def _settle(bar: _Stretches, pieces) -> list:
         pieces = best
 
 
-def auto_split(definition) -> AutoSplit:
+def fit_splits(definition) -> AutoSplit:
     """The splits that bring every piece of ``definition``'s bar down to its
     bed, as few as found.  ``definition`` is left as it is."""
     added = []
@@ -249,4 +263,108 @@ def auto_split(definition) -> AutoSplit:
     return AutoSplit(added, len(after.too_big()))
 
 
-__all__ = ["AutoSplit", "auto_split"]
+def _with(definition, cuts):
+    """``definition`` split at ``cuts`` as well."""
+    after = replace(definition, splits=[*definition.splits, *cuts])
+    after.share_corridor(definition)
+    return after
+
+
+def _loose(definition) -> list:
+    """The indices of the pieces printed loose."""
+    return [i for i, (built, group) in enumerate(zip(
+        definition.built_flags(), definition.group_flags()))
+        if built and group is None]
+
+
+def _outline(definition, piece, lobes):
+    """A piece with its connectors, in print-mm."""
+    mpm = definition.settings.mpm
+    # A hair over, so what is simplified away is still kept clear of.
+    return affinity.scale(unary_union([piece, *lobes]), 1 / mpm, 1 / mpm,
+                          origin=(0, 0)).buffer(0.05).simplify(0.05)
+
+
+def _plates(definition, shapes, reserved, tries: int = TRIES) -> int:
+    """How many plates ``shapes`` take."""
+    s = definition.settings
+    margin, usable = s.bed_margin_mm, s.bed_mm - 2 * s.bed_margin_mm
+    taken = None if reserved is None else tuple(v - margin for v in reserved)
+    turns = [clear_turn(hull_points(np.asarray(
+        shape.convex_hull.exterior.coords)), (s.bed_mm, s.bed_mm), usable,
+        reserved) for shape in shapes]
+    plates, left = nest(shapes, usable, PIECE_GAP_MM, taken, turns, tries)
+    return len(plates) + len(left)
+
+
+def _halves(bar: _Stretches, joint: int) -> list:
+    """The two pieces a cut at ``joint`` makes, or [] where it parts nothing:
+    on a ring."""
+    a, b = bar.joints[joint][:2]
+    piece, reach = {a}, [a]
+    while reach:
+        for other, j in bar.next_to[reach.pop()]:
+            if j != joint and other not in piece:
+                piece.add(other)
+                reach.append(other)
+    rest = set(range(len(bar.hulls))) - piece
+    return [piece, rest] if b in rest else []
+
+
+def _saving_split(definition, reserved):
+    """A split that has the loose pieces take a plate fewer, or None."""
+    loose = _loose(definition)
+    pieces, held = definition.pieces(), definition.piece_lobes()
+    shapes = {i: _outline(definition, pieces[i], held[i]) for i in loose}
+    now = _plates(definition, list(shapes.values()), reserved)
+    if now < 2:
+        return None
+    needed = 2 if definition.settings.connectors else 0
+    places = []
+    for index in sorted(loose, key=lambda i: -shapes[i].convex_hull.area
+                        )[:SAVING_PIECES]:
+        bar = _stretches(definition, pieces[index], held[index])
+        for joint, (_, _, cut, _) in enumerate(bar.joints):
+            halves = _halves(bar, joint)
+            if not halves or min(sum(bar.lobes[i] for i in half)
+                                 for half in halves) < needed:
+                continue
+            # The less the two sprawl, the likelier they share a plate.
+            sprawl = sum(MultiPoint(np.vstack([bar.hulls[i] for i in half]))
+                         .convex_hull.area for half in halves)
+            whole = MultiPoint(np.vstack(bar.hulls)).convex_hull.area
+            places.append((sprawl - whole, len(places), cut))
+    small = (len(definition.too_big()), sum(definition.bare_flags()),
+             len(definition.group_too_big()))
+    for _, _, cut in sorted(places)[:SAVING_PLACES]:
+        after = _with(definition, [cut])
+        if (len(after.too_big()), sum(after.bare_flags()),
+                len(after.group_too_big())) > small:
+            continue
+        parts, lobes = after.pieces(), after.piece_lobes()
+        trial = [_outline(after, parts[i], lobes[i]) for i in _loose(after)]
+        if _plates(after, trial, reserved, SAVING_TRIES) < now \
+                and _plates(after, trial, reserved) < now:
+            return cut
+    return None
+
+
+def auto_split(definition, reserved=None) -> AutoSplit:
+    """The splits that bring every piece of ``definition``'s bar down to its
+    bed (:func:`fit_splits`), and any that save a whole plate on top.
+
+    ``reserved`` is the part of the bed the printer keeps for itself
+    (``LIB_print_plates.reserved_area``).  ``definition`` is left as it is.
+    """
+    found = fit_splits(definition)
+    if found.left:
+        return found
+    after = _with(definition, found.splits)
+    while (cut := _saving_split(after, reserved)) is not None:
+        found.splits.append(cut)
+        found.saving += 1
+        after = _with(after, [cut])
+    return found
+
+
+__all__ = ["AutoSplit", "auto_split", "fit_splits"]

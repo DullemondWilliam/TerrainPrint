@@ -23,10 +23,15 @@ from dataclasses import dataclass
 import numpy as np
 from rasterio.features import rasterize
 from scipy.fft import irfft2, next_fast_len, rfft2
+from scipy.spatial import ConvexHull
 from shapely import affinity
-from shapely.geometry import Polygon, box
+from shapely.geometry import MultiPoint, Polygon, box
 from shapely.ops import unary_union
 
+from lib.LIB_border_split import BED_TURN_STEP_DEG
+
+#: Kept clear between two pieces of bar on one plate (mm).
+PIECE_GAP_MM = 5.0
 #: How big a cell of the bed is, about (mm).
 CELL_MM = 1.0
 #: The turns an outline is tried at, in degrees.
@@ -55,6 +60,36 @@ class _Turned:
     shape: object
     last: tuple                   #: the furthest cell it can start in, (row, col)
     cells: np.ndarray             #: the transform of the cells it touches
+
+
+def hull_points(points) -> np.ndarray:
+    """The corners of the convex hull of plan ``points``: all that fitting a
+    bed depends on."""
+    points = np.asarray(points, dtype=float)[:, :2]
+    return points[ConvexHull(points).vertices]
+
+
+def clear_turn(outline, bed, usable: float, reserved=None) -> float | None:
+    """The angle, as :func:`bed_turn` means it, at which ``outline`` fits the
+    middle of the bed clear of ``reserved``, or None.  The least turn there is,
+    so the map stays the way up it can."""
+    angles = np.arange(0.0, 360.0, BED_TURN_STEP_DEG)
+    angles = angles[np.argsort(np.minimum(angles, 360 - angles), kind="stable")]
+    cos, sin = np.cos(np.radians(angles)), np.sin(np.radians(angles))
+    u = np.outer(cos, outline[:, 0]) + np.outer(sin, outline[:, 1])
+    v = np.outer(cos, outline[:, 1]) - np.outer(sin, outline[:, 0])
+    fits = np.flatnonzero(np.maximum(np.ptp(u, axis=1), np.ptp(v, axis=1))
+                          <= usable * (1 + 1e-9))
+    if reserved is None:
+        return float(angles[fits[0]]) if len(fits) else None
+    keep_out = box(*reserved)
+    for i in fits:
+        laid = np.column_stack([
+            side[i] - (side[i].min() + side[i].max()) / 2 + middle / 2
+            for side, middle in ((u, bed[0]), (v, bed[1]))])
+        if not MultiPoint(laid).convex_hull.intersects(keep_out):
+            return float(angles[i])
+    return None
 
 
 def footprint(mesh):
@@ -142,7 +177,8 @@ def _lay_in(bed, first, rest, across: int) -> list:
     return laid
 
 
-def nest(shapes, usable: float, gap: float, taken=None, turns=None) -> tuple:
+def nest(shapes, usable: float, gap: float, taken=None, turns=None,
+         tries: int = TRIES) -> tuple:
     """
     ``shapes`` on as few plates as found: ``(plates, left)``, each plate a list
     of :class:`Spot`, and the indices of those that fit no plate.
@@ -150,7 +186,8 @@ def nest(shapes, usable: float, gap: float, taken=None, turns=None) -> tuple:
     ``usable`` is the side of the square that may be printed on, whose corner
     is ``(0, 0)``; ``taken`` a rectangle of it, as (left, bottom, right, top),
     to keep clear of.  ``turns`` adds a turn for each shape (or None) to those
-    tried: a long one may fit only at a turn between them.
+    tried: a long one may fit only at a turn between them.  ``tries`` is the
+    most layouts tried for a plate.
     """
     bed = _Bed(usable, None if taken is None else box(*taken), gap)
     empty = bed.filled([])
@@ -170,9 +207,9 @@ def nest(shapes, usable: float, gap: float, taken=None, turns=None) -> tuple:
         layouts = [(first, across) for first in _starts(
             bed, empty, bed.turned(shapes[lead], angles(lead, FIRST_STEP_DEG)))
             for across in (0, 1)]
-        if len(layouts) > TRIES:             # some at every turn, not the first
+        if len(layouts) > tries:             # some at every turn, not the first
             layouts = [layouts[int(k)] for k in
-                       np.linspace(0, len(layouts) - 1, TRIES)]
+                       np.linspace(0, len(layouts) - 1, tries)]
         for first, across in layouts:
             laid = _lay_in(bed, (lead, *first), rest, across)
             area = sum(shapes[i].area for i, _, _ in laid)
@@ -204,4 +241,5 @@ def _starts(bed, empty, turns):
                              np.argmin(apart), np.argmax(apart))))
 
 
-__all__ = ["Spot", "footprint", "nest"]
+__all__ = ["PIECE_GAP_MM", "Spot", "clear_turn", "footprint", "hull_points",
+           "nest"]
