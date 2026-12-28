@@ -50,6 +50,7 @@ TerrainPrint/
 │   ├── LIB_map_colours.py             # Colour a map so no two neighbours match
 │   ├── LIB_map_scale.py               # Printed mm ↔ ground km; scale bars
 │   ├── LIB_print_all.py               # Every province and the border bar to STL in one run
+│   ├── LIB_nesting.py                 # Pack outlines onto plates, each in the others' open space
 │   ├── LIB_print_plates.py            # The whole map as one Bambu Studio project, a plate each
 │   ├── LIB_project_config.py          # The settings files, merged
 │   ├── LIB_raster_plan.py             # Plan a crop: its path, its grid, the finest buildable resolution

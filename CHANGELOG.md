@@ -5,6 +5,12 @@ Notable changes to TerrainPrint. The format follows
 
 ## Unreleased
 
+### Changed
+
+- **Border pieces share plates by their real outline** in `everything.3mf`. They
+  were laid in rows as if each filled the rectangle round it, which left most of
+  the bed empty; now one lies in the open space of another, 5 mm apart.
+
 ### Added
 
 - **Fill gaps**, in the Simplify box on the Borders tab. Where a border met a

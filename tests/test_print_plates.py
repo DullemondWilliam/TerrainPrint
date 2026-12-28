@@ -14,12 +14,15 @@ from itertools import combinations
 import numpy as np
 import pytest
 import trimesh
-from shapely.geometry import box
+from shapely import affinity
+from shapely.geometry import Point, box
+from shapely.ops import unary_union
 
 from lib import LIB_print_plates as PP
 from lib.LIB_border_bar import BarResult
 from lib.LIB_border_plan import PrintGroup
 from lib.LIB_map_colours import colour_map, neighbours
+from lib.LIB_nesting import footprint
 from lib.LIB_print_all import EVERYTHING_NAME, print_all
 from lib.LIB_print_group import GroupPart
 from lib.LIB_threemf import plate_corners
@@ -156,6 +159,68 @@ def on_the_bed(low, high, margin=10.0):
         and abs(low[2]) < 1e-3
 
 
+def lies(placed):
+    """The bed a :class:`PlateObject` covers where it lies."""
+    covered = unary_union([footprint(p.mesh) for p in placed.parts])
+    return affinity.translate(
+        affinity.rotate(covered, -placed.angle_deg, origin=(0, 0)),
+        *placed.shift[:2])
+
+
+class TestPackingTheBar:
+    """Pieces lie in each other's open space, not in rows of rectangles."""
+
+    BED, USABLE = (256.0, 256.0), 236.0
+
+    @staticmethod
+    def _corner(size, width=4):
+        """An L of bar: two arms, nearly all of the square round it empty."""
+        shape = box(0, 0, size, width).union(box(0, 0, width, size))
+        return trimesh.creation.extrude_polygon(shape, 2.0)
+
+    def _pack(self, meshes, reserved=None):
+        return PP.pack([(str(i), [PP.Part("p", m)])
+                        for i, m in enumerate(meshes)],
+                       self.BED, self.USABLE, reserved)
+
+    def test_corners_nest(self):
+        """In rows each of these has a plate to itself."""
+        plates = self._pack([self._corner(s) for s in (230, 200, 170, 140)])
+        assert [len(p.objects) for p in plates] == [4]
+
+    def test_a_piece_goes_inside_a_ring(self):
+        ring = trimesh.creation.extrude_polygon(
+            box(0, 0, 230, 230).difference(box(4, 4, 226, 226)), 2.0)
+        plates = self._pack([ring, slab(200, 40)])
+        assert [len(p.objects) for p in plates] == [2]
+
+    def test_the_gap_is_kept_and_nothing_leaves_the_bed(self):
+        area = (0.0, 0.0, 18.0, 28.0)
+        plates = self._pack([self._corner(s) for s in (230, 200, 170, 90)]
+                            + [slab(120, 30), slab(61, 7)], area)
+        assert sum(len(p.objects) for p in plates) == 6
+        for plate in plates:
+            on = [lies(o) for o in plate.objects]
+            assert all(a.distance(b) >= PP.PIECE_GAP_MM - 1e-6
+                       for a, b in combinations(on, 2))
+            for shape in on:
+                assert box(10, 10, 246, 246).buffer(1e-6).covers(shape)
+                assert not shape.intersects(box(*area))
+
+    def test_the_same_pieces_lie_the_same(self):
+        meshes = [self._corner(s) for s in (230, 200, 90)]
+        one, two = self._pack(meshes), self._pack(meshes)
+        assert [[(o.name, o.angle_deg, o.shift) for o in p.objects] for p in one] \
+            == [[(o.name, o.angle_deg, o.shift) for o in p.objects] for p in two]
+
+    def test_one_alone_is_in_the_middle(self):
+        (plate,) = self._pack([slab(60, 20)])
+        assert lies(plate.objects[0]).centroid.distance(Point(128, 128)) < 1e-6
+
+    def test_no_pieces(self):
+        assert self._pack([]) == []
+
+
 class TestWriteEverything:
     @pytest.fixture
     def written(self, tmp_path):
@@ -189,8 +254,7 @@ class TestWriteEverything:
         bars = [objects for name, objects in plates.items() if "Borders" in name]
         assert sum(map(len, bars)) == 3 and max(map(len, bars)) > 1
         for objects in bars:
-            taken = [box(*low[:2], *high[:2]) for _, _, (low, high) in objects]
-            assert not any(a.intersects(b) for a, b in combinations(taken, 2))
+            assert len({name for name, _, _ in objects}) == len(objects)
 
     def test_bar_pieces_keep_out_of_the_printers_own_corner(self):
         corner = {"bed_exclude_area": ["0x0", "18x0", "18x28", "0x28"]}
@@ -198,15 +262,15 @@ class TestWriteEverything:
         assert area == (0, 0, 18, 28)
         for sizes in ([(60, 20)] * 5, [(225, 60), (225, 60)], [(100, 200)] * 3,
                       [(236, 236), (30, 10)]):
-            items = [PP._laid(str(i), [PP.Part("p", slab(*size))], 0.0)
+            items = [(str(i), [PP.Part("p", slab(*size))])
                      for i, size in enumerate(sizes)]
             plates = PP.pack(items, (256.0, 256.0), 236.0, area)
             assert sum(len(p.objects) for p in plates) == len(sizes)
             for plate in plates:
-                taken = [box(o.shift[0], o.shift[1], o.shift[0] + w, o.shift[1] + d)
-                         for o in plate.objects for w, d in [sizes[int(o.name)]]]
+                taken = [lies(o) for o in plate.objects]
                 assert not any(a.intersects(b) for a, b in combinations(taken, 2))
-                assert all(box(10, 10, 246, 246).covers(t) for t in taken)
+                assert all(box(10, 10, 246, 246).buffer(1e-6).covers(t)
+                           for t in taken)
                 if sizes[int(plate.objects[0].name)] != (236, 236):
                     assert not any(t.intersects(box(*area)) for t in taken)
 

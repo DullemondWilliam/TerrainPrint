@@ -2,8 +2,8 @@
 LIB_print_plates.py
 
 The whole map as one Bambu Studio project, ``everything.3mf``: a plate for
-each province, then the border bar's loose pieces packed onto as few plates as
-they take.  A province too big for the bed is parted between its islands onto
+each province, then the border bar's loose pieces packed into each other's open
+space (``LIB_nesting``).  A province too big for the bed is parted between its islands onto
 as few plates as they take; land is never cut.  A print group is one model, so
 it is one plate.
 
@@ -24,9 +24,11 @@ import numpy as np
 import trimesh
 from scipy.spatial import ConvexHull
 from shapely.geometry import MultiPoint, box
+from shapely.ops import unary_union
 
 from lib.LIB_border_split import BED_TURN_STEP_DEG, bed_turn
 from lib.LIB_map_colours import colour_map, neighbours
+from lib.LIB_nesting import footprint, nest
 from lib.LIB_print_group import (BORDER_COLOUR, BORDER_PART, PROVINCE_COLOURS,
                                  GroupPart, _to_group)
 from lib.LIB_threemf import Part, Plate, PlateObject, write_bambu_plates
@@ -223,49 +225,35 @@ def _centred(name, parts, bed, usable: float, reserved=None) -> Plate:
                                (bed[1] - size[1]) / 2)])
 
 
+def _covered(parts):
+    """The bed ``parts`` cover, or the hull round them if their faces do not
+    say."""
+    covered = unary_union([footprint(p.mesh) for p in parts])
+    return covered if not covered.is_empty else MultiPoint(np.vstack(
+        [np.asarray(p.mesh.vertices)[:, :2] for p in parts])).convex_hull
+
+
 def pack(items, bed, usable: float, reserved=None) -> list:
-    """The bar's pieces on as few plates as rows of them take, deepest first,
-    clear of ``reserved`` (:func:`reserved_area`).  One that fits nowhere has
-    a plate to itself, in the middle."""
+    """The bar's pieces, as ``(name, parts)``, on as few plates as found, each
+    in the open space of the others (``LIB_nesting``) and clear of ``reserved``
+    (:func:`reserved_area`).  One with a plate to itself is in the middle."""
     left, bottom = (bed[0] - usable) / 2, (bed[1] - usable) / 2
-
-    def free(x, y, size) -> bool:
-        x1, y1 = x + size[0], y + size[1]
-        if x1 > left + usable + 1e-6 or y1 > bottom + usable + 1e-6:
-            return False
-        return reserved is None or not (
-            x < reserved[2] + PIECE_GAP_MM and x1 > reserved[0] - PIECE_GAP_MM
-            and y < reserved[3] + PIECE_GAP_MM and y1 > reserved[1] - PIECE_GAP_MM)
-
-    def spots(x, y):
-        """A row begun at ``(x, y)``, or where the reserved area lets it."""
-        yield x, y
-        if reserved is not None:
-            yield max(x, reserved[2] + PIECE_GAP_MM), y
-            yield x, max(y, reserved[3] + PIECE_GAP_MM)
-
-    plates, alone = [], []
-    x = y = depth = None                       # the row being filled
-    for item in sorted(items, key=lambda i: -i[2][1]):
-        size = item[2]
-        spot = None
-        if x is not None:
-            spot = next((s for s in ((x, y), *spots(left, y + depth + PIECE_GAP_MM))
-                         if free(*s, size)), None)
-        if spot is None:
-            spot = next((s for s in spots(left, bottom) if free(*s, size)), None)
-            if spot is None:
-                alone.append([_place(item, (bed[0] - size[0]) / 2,
-                                     (bed[1] - size[1]) / 2)])
-                continue
-            plates.append([])
-            y = None
-        if spot[1] != y:
-            y, depth = spot[1], size[1]
-        depth = max(depth, size[1])
-        plates[-1].append(_place(item, *spot))
-        x = spot[0] + size[0] + PIECE_GAP_MM
-    plates = alone + plates
+    taken = None if reserved is None else (
+        reserved[0] - left, reserved[1] - bottom,
+        reserved[2] - left, reserved[3] - bottom)
+    turns = [_clear_turn(_outline(np.vstack([np.asarray(p.mesh.vertices)[:, :2]
+                                             for p in parts])),
+                         bed, usable, reserved) for _, parts in items]
+    nested, alone = nest([_covered(parts) for _, parts in items], usable,
+                         PIECE_GAP_MM, taken, turns)
+    plates = [_centred(*items[i], bed, usable, reserved).objects for i in alone]
+    for spots in nested:
+        if len(spots) == 1 and turns[spots[0].index] is not None:
+            plates.append(_centred(*items[spots[0].index], bed, usable,
+                                   reserved).objects)
+            continue
+        plates.append([_place(_laid(*items[s.index], s.angle),
+                              left + s.x, bottom + s.y) for s in spots])
     many = len(plates) > 1
     return [Plate(f"{BORDER_PART} {n}" if many else BORDER_PART, objects)
             for n, objects in enumerate(plates, start=1)]
@@ -360,7 +348,7 @@ def write_everything(path, title: str, shapes: dict, solids: dict, groups,
         items = []
         for mesh, file_name in zip(bar.pieces, bar.file_names()):
             parts = [part(Path(file_name).stem, mesh, chosen.bar)]
-            items.append(_laid(parts[0].name, parts, _turn(parts, usable)))
+            items.append((parts[0].name, parts))
         plates += pack(items, bed, usable, reserved)
     if len(plates) > MAX_PLATES:
         raise ValueError(f"The map takes {len(plates)} plates and Bambu Studio "

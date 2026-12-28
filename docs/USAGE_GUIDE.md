@@ -535,7 +535,8 @@ Tick **Also one 3MF** under **Process All** and the run also writes
   is never cut, so a single island bigger than the bed still sticks out, and the
   run says so. The province's STL stays in one piece;
 - a print group is one model, so its provinces share a plate;
-- the loose border pieces are packed onto the last plates.
+- the loose border pieces are packed onto the last plates, each lying in the
+  open space of the others.
 
 The provinces are coloured as a map is: no two that share a border match. Four
 colours are enough for any map. The colours are the filaments of the project you
