@@ -252,6 +252,7 @@ class TestProcessAll:
         report = SimpleNamespace(
             provinces=[], bar_paths=[], bar_too_big=0, bar_error="",
             cancelled=False, seconds=1.0, failed=[], set_aside=[],
+            everything=None,
             groups=[GroupPrint("Pair", path="g.3mf", bed_fits=False),
                     GroupPrint("Rest", error="Isle did not build")])
         text = U.TerrainEditorTester._print_all_text(report)
@@ -264,6 +265,7 @@ class TestProcessAll:
         report = SimpleNamespace(
             provinces=[], bar_paths=[], bar_too_big=0, bar_error="",
             cancelled=True, seconds=1.0, failed=[], groups=[],
+            everything=None,
             set_aside=["A.stl", "A.frame.json"])
         text = U.TerrainEditorTester._print_all_text(report)
         assert "2 file(s) from earlier runs were not replaced" in text
@@ -276,6 +278,7 @@ class TestProcessAll:
         report = SimpleNamespace(
             provinces=[], bar_paths=[], bar_too_big=0, bar_error="",
             cancelled=False, seconds=1.0, failed=[], set_aside=[],
+            everything=None,
             groups=[])
         window._on_printed_all(report)
         assert "1 seam(s) between members of a group printed loose" in \

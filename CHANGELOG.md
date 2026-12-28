@@ -7,6 +7,14 @@ Notable changes to TerrainPrint. The format follows
 
 ### Added
 
+- **One 3MF for the whole map.** Tick **Also one 3MF** under **Process All** and it
+  also writes `everything.3mf`, a Bambu Studio project with each province on its
+  own plate. The provinces are coloured so that no two neighbours match, in at
+  most four colours, and the border bar has a filament to itself.
+- **Whether the STLs still hold.** The project page, the STL tab and the list of
+  projects say if a project has STLs, and if they are up to date, out of date or
+  incomplete, with what has changed since. **Process All** now notes beside the
+  pieces what they were built from (`build.json`).
 - **Open Output Folder**, under **Process All** on the STL tab, shows the folder
   the pieces are in. It works as soon as a project with STLs already built is
   opened.

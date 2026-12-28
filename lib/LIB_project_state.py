@@ -197,7 +197,7 @@ def read_sources(folder) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _read_manifest(folder: Path) -> Project:
+def read_project(folder: Path) -> Project:
     """The project recorded in ``folder``; this writes nothing."""
     manifest = folder / MANIFEST_NAME
     project = Project(folder=folder)
@@ -229,7 +229,7 @@ def summarize_project(folder) -> ProjectSummary:
     folder = Path(folder)
     changed = _last_change(folder)
     try:
-        project = _read_manifest(folder)
+        project = read_project(folder)
     except ProjectError:
         return ProjectSummary(folder, changed=changed,
                               problem=f"{MANIFEST_NAME} cannot be read")
@@ -290,4 +290,4 @@ def open_project(folder) -> Project:
     if not (folder / MANIFEST_NAME).exists():
         project.save()
         return project
-    return _read_manifest(folder)
+    return read_project(folder)

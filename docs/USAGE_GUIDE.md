@@ -162,7 +162,8 @@ Start both editors from the project folder:
 
 To keep a whole map in one place, start `UI_terrainprint.py` instead of the two
 editors. It opens on a list of your projects, showing how many provinces
-each has, how many are cleaned, its GeoTIFF and when it last changed. Double-click
+each has, how many are cleaned, its GeoTIFF, whether its STLs are up to date and
+when it last changed. Double-click
 one to open it, press **New Project …** to make one in `Projects/`, or press
 **Open Folder …** to use a folder anywhere else, which then stays on the list.
 **Close Project** returns to the list.
@@ -496,7 +497,46 @@ don't print the two together.
 browser. It is available whenever there are pieces there, including ones built
 before you opened the project.
 
-Process All writes:
+### One 3MF for the whole map
+
+Tick **Also one 3MF** under **Process All** and the run also writes
+`everything.3mf`, a Bambu Studio project of the whole map:
+
+- each province is on its own plate, turned to fit if it has to be;
+- a print group is one model, so its provinces share a plate;
+- the loose border pieces are packed onto the last plates.
+
+The provinces are coloured as a map is: no two that share a border match. Four
+colours are enough for any map. The colours are the filaments of the project you
+picked with **Bambu Settings …** on the Borders tab, which this needs. The
+border bar gets the darkest one. So with five filaments or more the provinces
+use up to four colours; with four they use three, if three will do, and otherwise
+one of the four is the bar's as well. If two of the filaments used are the same
+colour, distinct colours are set on them.
+
+If anything fails to build, the file is not written, so it is never missing a
+piece.
+
+### Are the STLs still good?
+
+Process All notes beside the pieces what they were built from. The **STLs** box on
+the project page and on tab 3 compares that with the project as it is now:
+
+| It says | Meaning |
+|---|---|
+| ○ Not built | There are no STLs. |
+| ● Up to date | Process All would build the same pieces again. |
+| ⚠ Out of date | Something they were built from has changed. It says what. |
+| ⚠ Incomplete | A piece failed, is missing, or the run was stopped. |
+| ? Not known | They were built before TerrainPrint kept this note. Process All again to start it. |
+
+Point at it for the whole list of changes. Settings that do not alter a piece, such
+as the bed, the nozzle or the filaments, never make it out of date. Exag, Base and
+Floor start from the settings files each time a project is opened, so STLs built with
+other values read as out of date then.
+
+### What Process All writes
+
 
 - `<province>.stl` with `<province>.frame.json` beside it, for each province;
 - `border_<province>_01.stl`, `_02` … for the bar's pieces, each named after the
@@ -547,6 +587,7 @@ Most settings are on screen. A few are only in the files: edit
 | `print.dovetail_mm` | 1.0 | The connector layer's height, and the pocket depth. |
 | `print.border_res_m` | 1000 | The DEM resolution the bar's top is draped at. |
 | `print.bambu_project` | (none) | The Bambu Studio project print groups copy their printer and filaments from (**Bambu Settings …**). |
+| `print.single_3mf` | false | Whether Process All also writes the whole map as one 3MF (**Also one 3MF**). |
 | `terrain.max_triangles` | 3000000 | The most triangles a province STL may have. |
 
 For example, a border bar at least 3 mm tall:

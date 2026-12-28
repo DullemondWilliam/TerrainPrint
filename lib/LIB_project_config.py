@@ -92,6 +92,9 @@ DEFAULTS = {
         # and will not open one without a whole set of its settings. Empty:
         # the group loads with every part on one filament.
         "bambu_project": "",
+        # Whether Process All also writes the whole map as one Bambu Studio
+        # project, a plate per province. It needs bambu_project.
+        "single_3mf": False,
     },
     "terrain": {
         # Vertical exaggeration. At 1:8,000,000 one print-mm is 8 km, so true

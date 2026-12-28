@@ -46,8 +46,10 @@ TerrainPrint/
 │   ├── LIB_island_metrics.py          # Count land masses; how far apart they lie
 │   ├── LIB_island_removal.py          # Drop islands below an area
 │   ├── LIB_lake_removal.py            # Fill a province's lakes
+│   ├── LIB_map_colours.py             # Colour a map so no two neighbours match
 │   ├── LIB_map_scale.py               # Printed mm ↔ ground km; scale bars
 │   ├── LIB_print_all.py               # Every province and the border bar to STL in one run
+│   ├── LIB_print_plates.py            # The whole map as one Bambu Studio project, a plate each
 │   ├── LIB_project_config.py          # The settings files, merged
 │   ├── LIB_raster_plan.py             # Plan a crop: its path, its grid, the finest buildable resolution
 │   ├── LIB_raster_reproject.py        # Warp a DEM to another CRS, region and resolution
@@ -55,6 +57,7 @@ TerrainPrint/
 │   ├── LIB_shape_scores.py            # Score an edited province against the original
 │   ├── LIB_shared_border.py           # Simplify a shared border for printing without opening a gap
 │   ├── LIB_stl_reconcile.py           # Recover an outside STL's metres → print-mm frame
+│   ├── LIB_stl_state.py               # Whether a project's STLs are still what would be built
 │   ├── LIB_stress_points.py           # Find the necks holding a piece together, and which will break
 │   ├── LIB_terrain_stl.py             # Turn a prepared DEM into a watertight terrain solid
 │   ├── LIB_terrain_trim.py            # Clip a DEMto3D slab to the province coastline

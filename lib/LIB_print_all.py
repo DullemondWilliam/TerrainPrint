@@ -22,7 +22,10 @@ Files written, into ``out_dir``:
 * ``group_<name>.3mf`` per print group (``LIB_border_plan.PrintGroup``) --
   its members and the bar pieces fused into it, one multi-colour model
   (``LIB_print_group``). A member is written there and nowhere else: no
-  ``<province>.stl`` of its own, so nothing is printed twice.
+  ``<province>.stl`` of its own, so nothing is printed twice;
+* ``everything.3mf``, if asked for -- all of the above again as one Bambu
+  Studio project, a plate per province or group, the provinces coloured so
+  that no two neighbours match (``LIB_print_plates``).
 
 What an earlier run left there is moved into ``previous_run`` first, and a
 piece leaves that folder only once its replacement is written.  So ``out_dir``
@@ -50,6 +53,8 @@ from lib.LIB_border_plan import EPSG_WORKING, _safe_name
 from lib.LIB_geotiff_clip import clip_geotiff
 from lib.LIB_print_group import (GROUP_STEM, GroupPart, GroupPrint,
                                  group_file_name, write_group)
+from lib.LIB_print_plates import (EVERYTHING_NAME, EverythingPrint,
+                                  write_everything)
 from lib.LIB_project_config import shipped as _shipped
 from lib.LIB_raster_plan import finest_res, needs_warp, plan_run
 from lib.LIB_raster_reproject import ReprojectParams, reproject_geotiff
@@ -144,6 +149,8 @@ class PrintAllReport:
     group_overlap_mm: float = 0.0
     bar_error: str = ""
     groups: list = field(default_factory=list)      #: GroupPrint each
+    #: The whole map in one 3MF, if it was asked for.
+    everything: EverythingPrint = None
     cancelled: bool = False
     seconds: float = 0.0
     #: Pieces of an earlier run this one did not replace, in PREVIOUS_DIR.
@@ -157,19 +164,22 @@ class PrintAllReport:
     def written(self) -> list:
         return [p.path for p in self.provinces if p.path is not None] \
             + list(self.bar_paths) \
-            + [g.path for g in self.groups if g.path is not None]
+            + [g.path for g in self.groups if g.path is not None] \
+            + ([self.everything.path] if self.everything is not None
+               and self.everything.path is not None else [])
 
 
 def outputs(out_dir, names) -> list:
     """The files ``print_all`` would write over in ``out_dir``: each
-    province's STL and frame, and every ``border_*.stl`` and
-    ``group_*.3mf`` there."""
+    province's STL and frame, every ``border_*.stl`` and ``group_*.3mf``
+    there, and the single 3MF."""
     out_dir = Path(out_dir)
     found = []
     for name in names:
         found += [p for p in _solid_files(out_dir, name) if p.exists()]
     found += sorted(out_dir.glob(f"{BORDER_STEM}_*.stl"))
     found += sorted(out_dir.glob(f"{GROUP_STEM}_*.3mf"))
+    found += [p for p in [out_dir / EVERYTHING_NAME] if p.exists()]
     return found
 
 
@@ -214,7 +224,8 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
               resampling: str = "max", cache_mb: int = 0,
               terrain: TerrainParams = None, cut: bool = True,
               pockets: bool = True, bar: bool = True, bar_res_m=None,
-              bambu_settings=None, config=None, progress=None,
+              bambu_settings=None, single_3mf: bool = False,
+              title: str = "Map", config=None, progress=None,
               cancelled=None) -> PrintAllReport:
     """
     Write every province's solid and the border bar's pieces to ``out_dir``.
@@ -234,7 +245,9 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
     (see :func:`build_terrain`).  ``bambu_settings`` -- a Bambu Studio
     project's settings (``LIB_threemf.read_project_settings``) -- keep each
     part of a print group on its own filament; without them its 3MF loads
-    on one.  The other
+    on one.  ``single_3mf`` also writes the whole map as one Bambu Studio
+    project named ``title``, a plate per province (``LIB_print_plates``),
+    which needs those settings.  The other
     settings are the editor's STL tab's.  ``progress(step, total, text)`` is
     told before each step; ``cancelled()`` is asked between them, and a run
     stopped early reports what it had written.
@@ -251,8 +264,9 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
                     and definition.corridor() is not None)
     groups = list(definition.groups) if definition is not None else []
     grouped = {m: g.name for g in groups for m in g.members}
-    solids = {}                          # member -> GroupPart, for its group
-    total = len(names) + (1 if make_bar else 0) + len(groups)
+    solids = {}      # name -> GroupPart, for its group or the single 3MF
+    total = len(names) + (1 if make_bar else 0) + len(groups) \
+        + (1 if single_3mf else 0)
     tell = progress or (lambda step, total, text: None)
     stop = cancelled or (lambda: False)
 
@@ -303,10 +317,10 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
                 lobes,
                 definition.settings.connector_params() if lobes else None,
                 config)
-            if member:
+            if member or single_3mf:
                 solids[name] = GroupPart(name, solid.mesh,
                                          tuple(solid.origin_m))
-            else:
+            if not member:
                 done.path = out_dir / f"{stem}.stl"
                 _drop(_solid_files(aside, name))
             done.triangles = solid.triangles
@@ -373,6 +387,15 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
             # Printed in the group now, not as solids of their own.
             for member in group.members:
                 _drop(_solid_files(aside, member))
+    if single_3mf and not report.cancelled and not stop():
+        tell(total - 1, total, "the single 3MF")
+        report.everything = _write_everything(
+            out_dir, title, provinces, solids, groups, built_bar,
+            definition, terrain, bambu_settings, report.bar_error)
+    if not report.cancelled and (report.everything is None
+                                 or not report.everything.error):
+        # Written again, or not asked for: it is of the last map.
+        _drop([aside / EVERYTHING_NAME])
     if not report.cancelled:
         # Written again, or dissolved since; one that failed is kept.
         failed = {group_file_name(g.name) for g in report.groups if g.error}
@@ -387,6 +410,26 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
     tell(total, total, "done")
     report.seconds = time.perf_counter() - started
     return report
+
+
+def _write_everything(out_dir, title, provinces, solids, groups, bar,
+                      definition, terrain, bambu_settings,
+                      bar_error: str) -> EverythingPrint:
+    """The whole map in one 3MF, or what stopped it: a part missing from it
+    is easily not noticed until the rest is printed."""
+    missing = [name for name in provinces if name not in solids]
+    if missing or bar_error:
+        what = ", ".join(missing + (["the border bar"] if bar_error else []))
+        return EverythingPrint(error=f"{what} did not build")
+    try:
+        return write_everything(
+            out_dir / EVERYTHING_NAME, title, provinces, solids, groups, bar,
+            reach_mm=0.0 if definition is None else definition.settings.width_mm,
+            mpm=terrain.mpm, margin_mm=terrain.bed_margin_mm,
+            project_settings=bambu_settings)
+    except Exception as exc:
+        log.exception("the single 3MF failed")
+        return EverythingPrint(error=str(exc) or type(exc).__name__)
 
 
 def _write_group(out_dir, definition, index, group, solids, bar,

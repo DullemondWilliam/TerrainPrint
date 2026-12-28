@@ -61,15 +61,21 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGroupBox, QHBoxLayout
 
 from lib.LIB_app_icon import set_app_icon
 from lib.LIB_app_log import start_logging
-from lib.LIB_border_plan import read_borders
+from lib.LIB_border_plan import (BORDER_SETTINGS_NAME, EPSG_WORKING,
+                                 read_borders)
 from lib.LIB_island_merging import _polygons
 from lib.LIB_map_scale import grouped, km_per_mm, to_km
 from lib.LIB_project_config import get as cfg, load_files, settings_files
 from lib.LIB_project_config import update_local
 from lib.LIB_project_state import (CLEANED, MISSING, RAW, ProjectError,
                                    changed_files, create_project, find_projects,
-                                   hash_files, open_project, read_sources,
-                                   write_sources)
+                                   hash_files, open_project, read_project,
+                                   read_sources, write_sources)
+from lib.LIB_stl_state import (CURRENT, INCOMPLETE, NOT_BUILT, STALE, UNKNOWN,
+                               StlState, describe_borders, describe_build,
+                               describe_settings, read_shapes, record_build,
+                               stl_state, write_shapes)
+from lib.LIB_terrain_stl import load_terrain_params
 from lib.LIB_province_diff import diff_files, read_province
 from lib.LIB_raster_preview import PreviewCancelled, raster_preview
 from lib.LIB_screen_calibration import (MM_PER_INCH, load_config, load_saved_ppi,
@@ -108,6 +114,14 @@ READOUT_LINES = 7
 
 #: How a status reads in the province list: never by colour alone.
 STATUS_MARKS = {RAW: "○", CLEANED: "●", MISSING: "⚠"}
+#: The same for the STLs, and how the start page puts it.
+STL_MARKS = {NOT_BUILT: "○", CURRENT: "●", STALE: "⚠", INCOMPLETE: "⚠",
+             UNKNOWN: "?"}
+STL_NOTES = {NOT_BUILT: "no STLs", CURRENT: "● STLs up to date",
+             STALE: "⚠ STLs out of date", INCOMPLETE: "⚠ STLs incomplete",
+             UNKNOWN: "STLs built, not known if up to date"}
+#: The most lines the STLs readout needs before it is cut short.
+STL_LINES = 4
 NO_PROJECTS = "No projects yet. Press New Project to make one."
 SOME_PROJECTS = "Double-click a project to open it."
 #: How much darker a coloured button gets under the mouse, and pressed (percent).
@@ -145,6 +159,55 @@ def load_map(provinces, surrounding, crs, cancelled=lambda: False) -> MapLayers:
     return layers
 
 
+def project_stl_state(project, terrain=None, sources=None) -> StlState:
+    """How ``project``'s STLs stand against what Process All would build now.
+
+    ``terrain`` is the terrain page open on it.  Without one, the borders are
+    those saved and the settings those the page would start with; ``sources``
+    are the hashes of its region files, if they have been read already.
+    """
+    targets, surrounding = project.build_files()
+    files = [*targets, *surrounding]
+
+    def now():
+        if terrain is not None:
+            raster = terrain.raster_path
+            borders = describe_borders(terrain.borders)
+            settings = terrain.build_settings()
+        else:
+            raster = project.geotiff
+            borders = _saved_shapes(project.borders_dir)
+            config = settings_files()
+            scale = {} if project.scale is None else {"scale": project.scale}
+            settings = dict(
+                terrain=load_terrain_params(*config, **scale),
+                dst_crs=EPSG_WORKING,
+                resampling=cfg("terrain.resampling", config=load_files(*config)),
+                bar_res_m=cfg("print.border_res_m", config=load_files(*config)))
+        return describe_build(
+            raster, borders, describe_settings(**settings),
+            hash_files(files) if sources is None else sources)
+
+    return stl_state(project.stl_dir, files, now)
+
+
+def _saved_shapes(folder):
+    """What of the borders saved in ``folder`` reaches the pieces, or None."""
+    if not (folder / "borders.geojson").is_file():
+        return None
+    return (read_shapes(folder, BORDER_SETTINGS_NAME)
+            or describe_borders(read_borders(folder)))
+
+
+def _stl_note(folder) -> str:
+    """The start page's word on a project's STLs."""
+    try:
+        return STL_NOTES[project_stl_state(read_project(folder)).state]
+    except Exception:                  # a list of projects must always open
+        log.exception("STLs of %s not checked", folder)
+        return "STLs not checked"
+
+
 def project_stats(summary) -> str:
     """One project's line on the start page."""
     if summary.problem:
@@ -155,6 +218,7 @@ def project_stats(summary) -> str:
     if summary.missing:
         parts.append(f"⚠ {summary.missing} missing")
     parts.append(summary.geotiff or "no GeoTIFF")
+    parts.append(_stl_note(summary.folder))
     changed = datetime.fromtimestamp(summary.changed)
     parts.append(f"changed {changed.day} {changed:%b %Y}")
     return " · ".join(parts)
@@ -337,11 +401,22 @@ class TerrainPrint(QMainWindow):
         column.setContentsMargins(8, 2, 8, 4)
         column.addWidget(self.readout)
 
+        self.lbl_stls = QLabel()
+        self.lbl_stls.setWordWrap(True)
+        self.lbl_stls.setAlignment(self.readout.alignment())
+        self.lbl_stls.setFixedHeight(
+            self.lbl_stls.fontMetrics().lineSpacing() * STL_LINES + 4)
+        self.grp_stls = QGroupBox("STLs")
+        column = QVBoxLayout(self.grp_stls)
+        column.setContentsMargins(8, 2, 8, 4)
+        column.addWidget(self.lbl_stls)
+
         self.side = QWidget()
         column = QVBoxLayout(self.side)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(4)
         column.addWidget(self.grp_provinces, 1)
+        column.addWidget(self.grp_stls)
         column.addWidget(self.grp_difference)
         self.side.setFixedWidth(
             self.fontMetrics().horizontalAdvance(PANEL_WIDEST) + 40)
@@ -625,6 +700,44 @@ class TerrainPrint(QMainWindow):
         if folder:
             self.open_folder(folder)
 
+    # -- the STLs -----------------------------------------------------------
+    def _show_stls(self) -> None:
+        """Say on both pages whether there are STLs, and if they still hold."""
+        if self.project is None:
+            self.lbl_stls.clear()
+            return
+        terrain = self.terrain
+        if terrain is not None and terrain.busy:
+            return                     # half written; asked again at the end
+        try:
+            state = project_stl_state(self.project, terrain)
+        except Exception as exc:
+            log.exception("STLs not checked")
+            state = StlState(UNKNOWN, [f"The check failed: {exc}"])
+        head = f"{STL_MARKS[state.state]} {state.headline()}"
+        reasons = "\n".join(state.reasons)
+        # The label holds the first reason or two; the tooltip has them all.
+        text = head if not state.reasons else f"{head}\n{state.reasons[0]}"
+        if len(state.reasons) > 1:
+            text += f" (+{len(state.reasons) - 1} more)"
+        tip = f"{head}\n{reasons}".strip() + (
+            "\n\nCompared with what Process All would build now.")
+        self.lbl_stls.setText(text)
+        self.lbl_stls.setToolTip(tip)
+        if terrain is not None:
+            terrain.show_output_state(text, tip)
+
+    def _on_printed(self, report) -> None:
+        """Leave beside the pieces what they were built from."""
+        terrain = self.terrain
+        try:
+            record_build(self.project.stl_dir, describe_build(
+                terrain.raster_path, describe_borders(terrain.borders),
+                describe_settings(**terrain.build_settings()),
+                self._terrain_sources), report)
+        except Exception:              # the pieces are good all the same
+            log.exception("The build was not noted")
+
     # -- project and inputs -------------------------------------------------
     def _forget_project(self) -> None:
         """Drop what the window holds of a project; its work stops counting."""
@@ -652,6 +765,7 @@ class TerrainPrint(QMainWindow):
         self._read_raster()
         self._show_inputs()
         self._show_scale()
+        self._show_stls()
         self._sync_buttons()
         self.stack.setCurrentWidget(self.project_page)
         self._update_title()
@@ -723,6 +837,7 @@ class TerrainPrint(QMainWindow):
         if geotiff is not None:
             self._read_raster()
         self._show_inputs()
+        self._show_stls()
         self._sync_buttons()
 
     def _show_inputs(self) -> None:
@@ -779,6 +894,7 @@ class TerrainPrint(QMainWindow):
                 QMessageBox.critical(self, "Project failed", str(exc))
                 return
         self._apply_scale(scale)
+        self._show_stls()
         self.status.setText(f"The project prints at 1:{grouped(scale)}, "
                             f"{km_per_mm(scale):g} km of ground to the mm.")
 
@@ -1264,6 +1380,7 @@ class TerrainPrint(QMainWindow):
         """Show the project page, and what the cleaning did."""
         self.stack.setCurrentWidget(self.project_page)
         self._fill_list()
+        self._show_stls()
         self._sync_buttons()
         self._update_title()
         source = self._source()
@@ -1303,6 +1420,9 @@ class TerrainPrint(QMainWindow):
             self._terrain_scale = self.scale_spin.value()
             terrain.pin_project(self.project.stl_dir, self.project.borders_dir,
                                 self.project.background_file)
+            terrain.map_title = self.project.folder.name
+            terrain.printed.connect(self._on_printed)
+            terrain.output_changed.connect(self._show_stls)
             self.terrain_column.addWidget(terrain, 1)
             targets, surrounding = self.project.build_files()
             terrain.add_regions(targets, "target")
@@ -1351,6 +1471,7 @@ class TerrainPrint(QMainWindow):
             shutil.rmtree(temporary, ignore_errors=True)
             self.terrain.write_borders(temporary)
             write_sources(temporary, self._terrain_sources)
+            write_shapes(temporary, self.terrain.borders)
             shutil.rmtree(folder, ignore_errors=True)
             temporary.replace(folder)
         except Exception as exc:
@@ -1435,6 +1556,7 @@ class TerrainPrint(QMainWindow):
             return
         if not self._save_borders():
             return
+        self._show_stls()
         self.stack.setCurrentWidget(self.project_page)
         self._update_title()
         self.canvas.setFocus()

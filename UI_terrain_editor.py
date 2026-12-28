@@ -560,12 +560,13 @@ BED_RANGE_MM = (100.0, 2000.0)
 BED_MARGIN_RANGE_MM = (0.0, 45.0)
 NOZZLE_RANGE_MM = (0.1, 2.0)
 
-#: The Solid group's controls kept the same way.  Only the triangle limit:
+#: The STL tab's controls kept the same way.  Of the Solid group only the limits:
 #: what this machine and its slicer can take is a preference of the desk,
 #: where the exaggeration, base and floor are the map's and stay shared.
 SAVED_TERRAIN_SETTINGS = (
     ("terrain.max_triangles", "tri_spin"),
     ("terrain.simplify_mm", "simplify_spin"),
+    ("print.single_3mf", "chk_single"),
 )
 
 #: The triangle limit's range and step: a few thousand is a test fixture,
@@ -576,6 +577,10 @@ MAX_TRIANGLES_STEP = 250_000
 #: How long after the last turn of a box the settings are written, in ms: one
 #: write for a held arrow key rather than one per step.
 SETTINGS_WRITE_MS = 500
+#: The same, before ``output_changed`` is told.
+OUTPUT_CHECK_MS = 200
+#: What the readout of the STLs already built is sized for.
+OUTPUT_WIDEST = "⚠ Out of date — built 28 Sep 2026 13:07 and some more"
 
 
 
@@ -795,6 +800,12 @@ class GroupDialog(QDialog):
 
 class TerrainEditorTester(QMainWindow):
 
+    #: Process All has finished; a ``PrintAllReport``, for a host to note.
+    printed = Signal(object)
+    #: What a build would read, or the folder it writes to, may have changed.
+    #: Held back a moment, so a burst of changes is told once.
+    output_changed = Signal()
+
     def __init__(self):
         super().__init__()
         self.resize(1250, 720)
@@ -842,8 +853,13 @@ class TerrainEditorTester(QMainWindow):
         self._settings_timer.setSingleShot(True)
         self._settings_timer.setInterval(SETTINGS_WRITE_MS)
         self._settings_timer.timeout.connect(self._write_settings)
+        self._output_timer = QTimer(self)
+        self._output_timer.setSingleShot(True)
+        self._output_timer.setInterval(OUTPUT_CHECK_MS)
+        self._output_timer.timeout.connect(self.output_changed)
         self._boundary_is_region = False     #: boundary came from the combo?
         self._output_dir: Path | None = None    #: set by ``pin_project``
+        self.map_title = "Map"          #: what the single 3MF is called
         self._printed_dir: Path | None = None   #: where Process All last wrote
         self._saved_borders_dir: Path | None = None
         self.background: Background | None = None   #: the picture and its place
@@ -1541,6 +1557,17 @@ class TerrainEditorTester(QMainWindow):
         self.btn_open_output.setToolTip(
             "Show the folder Process All writes to. Needs an STL or a group "
             "model there, from this run or an earlier one.")
+        self.chk_single = QCheckBox("Also one 3MF")
+        self.chk_single.setChecked(bool(_cfg("print.single_3mf")))
+        self.chk_single.setToolTip(
+            "Process All also writes everything.3mf: the whole map as one "
+            "Bambu Studio project. Each province is on its own plate, a print "
+            "group is one plate, and the border pieces share the last ones.\n\n"
+            "The provinces are coloured so that no two neighbours match, and "
+            "the border bar has the darkest filament. With five filaments or "
+            "more in the Bambu Settings … project the map uses up to four "
+            "colours; with four it uses three, if three will do. Needs that "
+            "project: pick it on the Borders tab.")
         # One above the other: side by side they make this the widest row,
         # and the window too wide for a 1080p desktop.
         everything = QWidget()
@@ -1548,6 +1575,7 @@ class TerrainEditorTester(QMainWindow):
         stack.setContentsMargins(0, 0, 0, 0)
         stack.setSpacing(4)
         stack.addWidget(self.btn_print_all)
+        stack.addWidget(self.chk_single)
         stack.addWidget(self.btn_open_output)
         self.grp_everything = self._group("Everything", everything)
         self.grp_province = self._group("Province", self.province_combo)
@@ -1574,7 +1602,14 @@ class TerrainEditorTester(QMainWindow):
         stl_layout = QVBoxLayout(stl_page)
         stl_layout.setContentsMargins(4, 4, 4, 4)   # docs/UI_GUIDE.md §1
         stl_layout.setSpacing(4)
-        stl_layout.addLayout(self._row(self.grp_province, self.grp_warp))
+        self.lbl_output = QLabel()
+        self.lbl_output.setWordWrap(True)
+        self.lbl_output.setFixedWidth(
+            self.fontMetrics().horizontalAdvance(OUTPUT_WIDEST))
+        self.grp_output = self._group("STLs in the project", self.lbl_output)
+        self.grp_output.hide()               # for a host to fill
+        stl_layout.addLayout(self._row(self.grp_province, self.grp_warp,
+                                       self.grp_output))
         # The bar beside the cut rather than the solid: it is built once for
         # the whole map, and the solid's row is full with its own controls.
         stl_layout.addLayout(self._row(self.grp_cut, self.grp_bar,
@@ -2518,6 +2553,25 @@ class TerrainEditorTester(QMainWindow):
                                 str(self._tempdir / "border_surface.tif")),
                      self._on_bar)
 
+    def show_output_state(self, text: str, tip: str) -> None:
+        """Say on the STL tab how the pieces already built stand."""
+        self.lbl_output.setText(text)
+        self.lbl_output.setToolTip(tip)
+        self.grp_output.show()
+
+    def build_settings(self) -> dict:
+        """The settings of a Process All that shape what comes out."""
+        return dict(
+            dst_crs=self.target_crs() or EPSG_WORKING,
+            res_m=None if self.chk_res_auto.isChecked()
+            else self.res_spin.value(),
+            crop=self.chk_crop.isChecked(),
+            all_touched=self.chk_touched.isChecked(),
+            resampling=self.resample_combo.currentText(),
+            terrain=self._terrain_params(), cut=self.chk_cut.isChecked(),
+            pockets=self.chk_pockets.isChecked(),
+            bar_res_m=self.bar_res_spin.value())
+
     def print_all_request(self, folder) -> dict:
         """What Process All runs: every province, cut to its trimmed shape
         once borders exist, with this tab's settings -- the arguments to
@@ -2528,18 +2582,10 @@ class TerrainEditorTester(QMainWindow):
             raster_path=str(self.raster_path), out_dir=Path(folder),
             provinces={name: self.province_geom(name) for name in names},
             work_dir=self._tempdir / "print_all", definition=self.borders,
-            dst_crs=self.target_crs() or EPSG_WORKING,
-            res_m=None if self.chk_res_auto.isChecked()
-            else self.res_spin.value(),
-            crop=self.chk_crop.isChecked(),
-            all_touched=self.chk_touched.isChecked(),
-            resampling=self.resample_combo.currentText(),
             cache_mb=int(self.cache_spin.value()),
-            terrain=self._terrain_params(), cut=self.chk_cut.isChecked(),
-            pockets=self.chk_pockets.isChecked(),
-            bar=self.borders is not None,
-            bar_res_m=self.bar_res_spin.value(),
+            bar=self.borders is not None, **self.build_settings(),
             bambu_settings=self._bambu_settings(),
+            single_3mf=self.chk_single.isChecked(), title=self.map_title,
             config=load_files(*settings_files()))
 
     def process_all(self) -> None:
@@ -2557,6 +2603,12 @@ class TerrainEditorTester(QMainWindow):
                     f"Nothing processed: {bad} connector(s) are invalid "
                     "(red). Fix them on the Borders tab first.")
                 return
+        if self.chk_single.isChecked() and self._bambu_settings() is None:
+            self.status.setText(
+                "Nothing processed: Also one 3MF needs a project saved in "
+                "Bambu Studio, for its printer and filaments. Pick one with "
+                "Bambu Settings … on the Borders tab, or untick it.")
+            return
         folder = self._output_dir or QFileDialog.getExistingDirectory(
             self, "Process all into folder", self._save_dir())
         if not folder:
@@ -2567,7 +2619,7 @@ class TerrainEditorTester(QMainWindow):
                 self, "Replace files?",
                 f"{len(there)} file(s) in {Path(folder).name} will be "
                 "replaced -- province STLs and frames, and the border "
-                "pieces and group models there. Go on?") \
+                "pieces, group models and single 3MF there. Go on?") \
                 != QMessageBox.StandardButton.Yes:
             return
         self.start_print_all(request)
@@ -2579,6 +2631,7 @@ class TerrainEditorTester(QMainWindow):
 
     def _update_output_button(self) -> None:
         """Open Output Folder is live once there is a piece to find there."""
+        self._output_timer.start()
         folder = self.output_folder()
         self.btn_open_output.setEnabled(any(
             next(folder.glob(kind), None) for kind in ("*.stl", "*.3mf")))
@@ -2597,7 +2650,8 @@ class TerrainEditorTester(QMainWindow):
         self._printed_dir = Path(request["out_dir"])
         self._set_busy(True)
         self.progress.setRange(0, max(1, len(request["provinces"])
-                                      + (1 if request["bar"] else 0)))
+                                      + (1 if request["bar"] else 0)
+                                      + bool(request.get("single_3mf"))))
         self.status.setText(f"Processing {len(request['provinces'])} "
                             "province(s) …")
         worker = PrintAllWorker(request)
@@ -2613,6 +2667,7 @@ class TerrainEditorTester(QMainWindow):
     def _on_printed_all(self, report) -> None:
         self._teardown_thread()
         self._set_busy(False)
+        self.printed.emit(report)
         text = self._print_all_text(report)
         loose = sum(self.borders.straddle_flags()) if self.borders else 0
         if loose:
@@ -2637,6 +2692,14 @@ class TerrainEditorTester(QMainWindow):
         if report.bar_too_big:
             text += (f" {report.bar_too_big} border piece(s) too big for "
                      "the bed -- add splits.")
+        everything = report.everything
+        if everything is not None and everything.error:
+            text += f" The single 3MF FAILED: {everything.error}."
+        elif everything is not None:
+            text += (f" {everything.path.name}: {everything.plates} plates, "
+                     f"the provinces in {everything.colours} colours"
+                     + (", one of them the border bar's too." if
+                        everything.bar_shares else "."))
         for p in report.failed:
             text += f" {p.name} FAILED: {p.error}"
         if report.bar_error:
@@ -2661,8 +2724,9 @@ class TerrainEditorTester(QMainWindow):
     def _bambu_settings(self):
         """The Bambu Studio settings a print group borrows
         (``print.bambu_project``), or None -- none set, none readable, or
-        no group to write."""
-        if self.borders is None or not self.borders.groups:
+        neither a group nor the single 3MF to write."""
+        if not self.chk_single.isChecked() and (
+                self.borders is None or not self.borders.groups):
             return None
         path = _cfg("print.bambu_project")
         if not path:
@@ -3827,6 +3891,7 @@ class TerrainEditorTester(QMainWindow):
         Re-warping 7 GB because someone nudged the exaggeration would be absurd,
         and the cropped raster is unaffected by anything on the mesh row.
         """
+        self._output_timer.start()
         self.stl_result = None
         self.btn_save_stl.setEnabled(False)
         self.btn_build.setEnabled(self.result is not None)
@@ -4583,6 +4648,7 @@ class TerrainEditorTester(QMainWindow):
     def closeEvent(self, event) -> None:
         # A box turned in the last half second has not been written yet.
         self._settings_timer.stop()
+        self._output_timer.stop()
         self._write_settings()
         self._teardown_thread()
         shutil.rmtree(self._tempdir, ignore_errors=True)
