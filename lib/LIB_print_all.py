@@ -51,8 +51,9 @@ from lib.LIB_border_bar import (BORDER_STEM, GROUP_OVERLAP_MM, build_bar,
 from lib.LIB_border_connectors import ConnectorParams, notch_province
 from lib.LIB_border_plan import EPSG_WORKING, _safe_name
 from lib.LIB_geotiff_clip import clip_geotiff
-from lib.LIB_print_group import (GROUP_STEM, GroupPart, GroupPrint,
-                                 group_file_name, write_group)
+from lib.LIB_bambu_filament import find_preset, generic_pla
+from lib.LIB_print_group import (GROUP_STEM, PROVINCE_COLOURS, GroupPart,
+                                 GroupPrint, group_file_name, write_group)
 from lib.LIB_print_plates import (EVERYTHING_NAME, EverythingPrint,
                                   write_everything)
 from lib.LIB_project_config import shipped as _shipped
@@ -424,11 +425,19 @@ def _write_everything(out_dir, title, provinces, solids, groups, bar,
         what = ", ".join(missing + (["the border bar"] if bar_error else []))
         return EverythingPrint(error=f"{what} did not build")
     try:
-        return write_everything(
+        # Generic PLA rather than the brands the project was saved with.
+        preset = None if bambu_settings is None else find_preset(
+            bambu_settings.get("printer_settings_id"))
+        if preset is not None:
+            bambu_settings = generic_pla(bambu_settings, preset,
+                                         PROVINCE_COLOURS)
+        done = write_everything(
             out_dir / EVERYTHING_NAME, title, provinces, solids, groups, bar,
             reach_mm=0.0 if definition is None else definition.settings.width_mm,
             mpm=terrain.mpm, margin_mm=terrain.bed_margin_mm,
             project_settings=bambu_settings)
+        done.generic = preset is not None
+        return done
     except Exception as exc:
         log.exception("the single 3MF failed")
         return EverythingPrint(error=str(exc) or type(exc).__name__)

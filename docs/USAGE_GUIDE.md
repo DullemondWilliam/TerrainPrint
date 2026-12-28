@@ -539,12 +539,14 @@ Tick **Also one 3MF** under **Process All** and the run also writes
   open space of the others.
 
 The provinces are coloured as a map is: no two that share a border match. Four
-colours are enough for any map. The colours are the filaments of the project you
-picked with **Bambu Settings …** on the Borders tab, which this needs. The
-border bar gets the darkest one. So with five filaments or more the provinces
-use up to four colours; with four they use three, if three will do, and otherwise
-one of the four is the bar's as well. If two of the filaments used are the same
-colour, distinct colours are set on them.
+colours are enough for any map. The file has five filaments, all Bambu Studio's
+**Generic PLA**: up to four for the provinces, and the darkest for the border
+bar. The printer and the print settings come from the project you picked with
+**Bambu Settings …** on the Borders tab, which this needs, and so do the colours,
+as far as it has them. If two of the filaments used are the same colour, distinct
+colours are set on them. Generic PLA is read from the Bambu Studio on your
+computer; if it has none for that printer, the project's own filaments are used
+and the status line says so.
 
 If anything fails to build, the file is not written, so it is never missing a
 piece.

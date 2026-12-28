@@ -57,6 +57,7 @@ class EverythingPrint:
     parted: dict = field(default_factory=dict)
     #: Provinces with an island, or a mainland, that sticks out over its plate.
     too_big: list = field(default_factory=list)
+    generic: bool = False         #: printed in Bambu Studio's Generic PLA
     error: str = ""
 
 

@@ -1606,9 +1606,9 @@ class TerrainEditorTester(QMainWindow):
             "A province too big for the bed is parted between its islands "
             "onto several.\n\n"
             "The provinces are coloured so that no two neighbours match, and "
-            "the border bar has the darkest filament. With five filaments or "
-            "more in the Bambu Settings … project the map uses up to four "
-            "colours; with four it uses three, if three will do. Needs that "
+            "the border bar has the darkest filament. The file has five "
+            "filaments, all Generic PLA: up to four colours for the map and "
+            "one for the bar. The printer comes from the Bambu Settings … "
             "project: pick it on the Borders tab.")
         # One above the other: side by side they make this the widest row,
         # and the window too wide for a 1080p desktop.
@@ -2773,6 +2773,9 @@ class TerrainEditorTester(QMainWindow):
                      f"the provinces in {everything.colours} colours"
                      + (", one of them the border bar's too." if
                         everything.bar_shares else "."))
+            if not everything.generic:
+                text += (" Its filaments are your Bambu Studio project's: no "
+                         "Generic PLA for its printer was found here.")
             for name, count in everything.parted.items():
                 text += (f" {name} is on {count} plates there, parted "
                          "between its islands.")

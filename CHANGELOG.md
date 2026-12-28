@@ -10,6 +10,9 @@ Notable changes to TerrainPrint. The format follows
 - **Border pieces share plates by their real outline** in `everything.3mf`. They
   were laid in rows as if each filled the rectangle round it, which left most of
   the bed empty; now one lies in the open space of another, 5 mm apart.
+- **`everything.3mf` has five Generic PLA filaments**, four for the map and one for
+  the border bar, instead of the brands in the Bambu Studio project it takes its
+  printer from. Your colours are kept.
 
 ### Added
 
