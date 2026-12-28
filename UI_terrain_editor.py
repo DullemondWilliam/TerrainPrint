@@ -346,7 +346,8 @@ from lib.LIB_border_plan import (EPSG_WORKING, SHAPE_FIELDS, Bridge,
 from lib.LIB_connector_rules import (FAULT_COUNTS, STANDING_FAULTS,
                                      angle_toward, connector_pose, handle_at,
                                      place_connector, reshape_connectors)
-from lib.LIB_print_all import build_terrain, outputs, prepare_dem, print_all
+from lib.LIB_print_all import (PREVIOUS_DIR, build_terrain, outputs, prepare_dem,
+                               print_all)
 from lib.LIB_raster_plan import (finest_res, needs_resample, needs_warp,
                                  output_grid, plan_run, reduction)
 from lib.LIB_raster_reproject import ReprojectParams
@@ -2245,9 +2246,9 @@ class TerrainEditorTester(QMainWindow):
         request = self.print_all_request(folder)
         there = outputs(folder, request["provinces"])
         if there and QMessageBox.question(
-                self, "Write over files?",
+                self, "Replace files?",
                 f"{len(there)} file(s) in {Path(folder).name} will be "
-                "written over -- province STLs and frames, and the border "
+                "replaced -- province STLs and frames, and the border "
                 "pieces and group models there. Go on?") \
                 != QMessageBox.StandardButton.Yes:
             return
@@ -2312,6 +2313,10 @@ class TerrainEditorTester(QMainWindow):
                      "filament per province.")
         if report.cancelled:
             text += " Stopped before the end."
+        if report.set_aside:
+            text += (f" {len(report.set_aside)} file(s) from earlier runs "
+                     f"were not replaced: they are in {PREVIOUS_DIR}, and may "
+                     "not fit these pieces.")
         return text
 
     def _bambu_settings(self):

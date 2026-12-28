@@ -251,7 +251,7 @@ class TestProcessAll:
     def test_the_report_names_what_went_wrong(self):
         report = SimpleNamespace(
             provinces=[], bar_paths=[], bar_too_big=0, bar_error="",
-            cancelled=False, seconds=1.0, failed=[],
+            cancelled=False, seconds=1.0, failed=[], set_aside=[],
             groups=[GroupPrint("Pair", path="g.3mf", bed_fits=False),
                     GroupPrint("Rest", error="Isle did not build")])
         text = U.TerrainEditorTester._print_all_text(report)
@@ -260,13 +260,23 @@ class TestProcessAll:
         assert "Group Rest FAILED: Isle did not build" in text
         assert "load on one filament" in text
 
+    def test_the_report_says_where_old_pieces_went(self):
+        report = SimpleNamespace(
+            provinces=[], bar_paths=[], bar_too_big=0, bar_error="",
+            cancelled=True, seconds=1.0, failed=[], groups=[],
+            set_aside=["A.stl", "A.frame.json"])
+        text = U.TerrainEditorTester._print_all_text(report)
+        assert "2 file(s) from earlier runs were not replaced" in text
+        assert "previous_run" in text
+
     def test_a_seam_left_loose_is_named_after_the_run(self, window):
         window.borders.splits = []
         window.add_group("Pair", MEMBERS)
         window._thread = None
         report = SimpleNamespace(
             provinces=[], bar_paths=[], bar_too_big=0, bar_error="",
-            cancelled=False, seconds=1.0, failed=[], groups=[])
+            cancelled=False, seconds=1.0, failed=[], set_aside=[],
+            groups=[])
         window._on_printed_all(report)
         assert "1 seam(s) between members of a group printed loose" in \
             window.status.text()

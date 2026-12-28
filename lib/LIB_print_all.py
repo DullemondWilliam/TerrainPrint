@@ -24,9 +24,15 @@ Files written, into ``out_dir``:
   (``LIB_print_group``). A member is written there and nowhere else: no
   ``<province>.stl`` of its own, so nothing is printed twice.
 
+What an earlier run left there is moved into ``previous_run`` first, and a
+piece leaves that folder only once its replacement is written.  So ``out_dir``
+never mixes two runs: after a failure or a stop, a piece still missing is
+missing, not an old one that no longer meets its neighbours.
+
 Pure (no Qt): the editor runs it off the UI thread, and tests call it.
 """
 
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +54,10 @@ from lib.LIB_raster_plan import finest_res, needs_warp, plan_run
 from lib.LIB_raster_reproject import ReprojectParams, reproject_geotiff
 from lib.LIB_terrain_stl import (TerrainParams, _finish, _validate, _write,
                                  terrain_to_stl)
+
+#: Inside the output folder: pieces of earlier runs not yet built again.
+PREVIOUS_DIR = "previous_run"
+
 
 def prepare_dem(raster, dst_crs, boundary, warp, clip, warp_path, crop_path,
                 keep_array: bool = False):
@@ -133,6 +143,8 @@ class PrintAllReport:
     groups: list = field(default_factory=list)      #: GroupPrint each
     cancelled: bool = False
     seconds: float = 0.0
+    #: Pieces of an earlier run this one did not replace, in PREVIOUS_DIR.
+    set_aside: list = field(default_factory=list)
 
     @property
     def failed(self) -> list:
@@ -152,13 +164,45 @@ def outputs(out_dir, names) -> list:
     out_dir = Path(out_dir)
     found = []
     for name in names:
-        for suffix in (".stl", ".frame.json"):
-            path = out_dir / f"{_safe_name(name)}{suffix}"
-            if path.exists():
-                found.append(path)
+        found += [p for p in _solid_files(out_dir, name) if p.exists()]
     found += sorted(out_dir.glob(f"{BORDER_STEM}_*.stl"))
     found += sorted(out_dir.glob(f"{GROUP_STEM}_*.3mf"))
     return found
+
+
+def _set_aside(out_dir, names) -> Path:
+    """Move what an earlier run left in ``out_dir`` into its PREVIOUS_DIR,
+    all of it or none, and return that folder."""
+    aside = Path(out_dir) / PREVIOUS_DIR
+    moved = []
+    for path in outputs(out_dir, names):
+        try:
+            aside.mkdir(exist_ok=True)
+            os.replace(path, aside / path.name)
+        except OSError as exc:
+            for done in moved:
+                os.replace(aside / done.name, done)
+            raise OSError(
+                f"Nothing processed: {path.name} from the last run could not "
+                f"be moved. Close any program using it. ({exc})") from exc
+        moved.append(path)
+    return aside
+
+
+def _drop(paths) -> None:
+    """Delete ``paths``, those there are. One held open elsewhere is left:
+    it is in PREVIOUS_DIR, where nobody takes it for a new piece."""
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _solid_files(folder, name) -> list:
+    """Where a province's STL and its frame are in ``folder``."""
+    return [Path(folder) / f"{_safe_name(name)}{suffix}"
+            for suffix in (".stl", ".frame.json")]
 
 
 def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
@@ -212,6 +256,7 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
     with rasterio.open(str(raster_path)) as ds:
         raster_crs, native = ds.crs, float(ds.res[0])
     frame = dst if needs_warp(raster_crs, dst) else raster_crs
+    aside = _set_aside(out_dir, names)
     used = []
     pitches = []                         # each member's crop, ground m/px
 
@@ -260,6 +305,7 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
                                          tuple(solid.origin_m))
             else:
                 done.path = out_dir / f"{stem}.stl"
+                _drop(_solid_files(aside, name))
             done.triangles = solid.triangles
             done.pockets = len(lobes)
             done.bed_fits = solid.bed_fits
@@ -268,6 +314,7 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
                 pitches.append(res or native)
         except Exception as exc:          # one province's failure is reported
             done.error = str(exc) or type(exc).__name__
+            _drop(_solid_files(out_dir, name))       # one half written
 
     built_bar = None
     if make_bar and not report.cancelled and not stop():
@@ -299,11 +346,9 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
                 path = out_dir / name
                 piece.export(str(path))
                 report.bar_paths.append(path)
-            # A run with fewer pieces than the last must not leave its extra
-            # pieces lying in the folder to be printed by mistake.
-            for stale in sorted(out_dir.glob(f"{BORDER_STEM}_*.stl")):
-                if stale not in report.bar_paths:
-                    stale.unlink()
+            # Every piece, not only those written again: this bar may be
+            # split into fewer.
+            _drop(aside.glob(f"{BORDER_STEM}_*.stl"))
         except Exception as exc:
             report.bar_error = str(exc) or type(exc).__name__
     elif report.cancelled or stop():
@@ -315,16 +360,24 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
             break
         tell(len(names) + (1 if make_bar else 0) + index, total,
              f"{group.name}: one model")
-        report.groups.append(_write_group(
+        written = _write_group(
             out_dir, definition, index, group, solids, built_bar,
-            bambu_settings))
+            bambu_settings)
+        report.groups.append(written)
+        if not written.error:
+            # Printed in the group now, not as solids of their own.
+            for member in group.members:
+                _drop(_solid_files(aside, member))
     if not report.cancelled:
-        # A group since dissolved must not leave its model lying in the
-        # folder, printed beside its members' own solids.
-        written = {g.path for g in report.groups if g.path is not None}
-        for stale in sorted(out_dir.glob(f"{GROUP_STEM}_*.3mf")):
-            if stale not in written:
-                stale.unlink()
+        # Written again, or dissolved since; one that failed is kept.
+        failed = {group_file_name(g.name) for g in report.groups if g.error}
+        _drop(p for p in aside.glob(f"{GROUP_STEM}_*.3mf")
+              if p.name not in failed)
+    report.set_aside = outputs(aside, names)
+    try:
+        aside.rmdir()                    # only if it is empty
+    except OSError:
+        pass
 
     tell(total, total, "done")
     report.seconds = time.perf_counter() - started
@@ -353,15 +406,8 @@ def _write_group(out_dir, definition, index, group, solids, bar,
         done.error = str(exc) or type(exc).__name__
         return done
     written.bed_fits = index not in definition.group_too_big()
-    # Printed in the group, so a solid of its own from an earlier run would
-    # be printed twice.
-    for member in group.members:
-        for suffix in (".stl", ".frame.json"):
-            stale = out_dir / f"{_safe_name(member)}{suffix}"
-            if stale.exists():
-                stale.unlink()
     return written
 
 
-__all__ = ["BORDER_STEM", "PrintAllReport", "ProvincePrint", "build_terrain",
+__all__ = ["BORDER_STEM", "PREVIOUS_DIR", "PrintAllReport", "ProvincePrint", "build_terrain",
            "outputs", "print_all"]

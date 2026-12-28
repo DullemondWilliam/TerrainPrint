@@ -447,8 +447,13 @@ Pick a province under **Province**, then:
 
 **Process All …** (Ctrl+E), in the **Everything** group, does all of tab 3 for
 every province and the border bar in one run, into one folder. It asks before
-writing over files, and a province that fails is reported while the rest carry
+replacing files, and a province that fails is reported while the rest carry
 on.
+
+The last run's pieces are moved into `previous_run/` inside that folder, and each
+is deleted once its replacement is written. If a piece fails, or you stop the
+run, its old version stays in `previous_run/`. It may not fit the new pieces, so
+don't print the two together.
 
 It writes:
 

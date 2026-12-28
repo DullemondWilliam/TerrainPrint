@@ -150,6 +150,91 @@ class TestWhatGoesWrong:
         assert seen[0] == (0, 3) and seen[-1] == (3, 3)
 
 
+def _old_run(out, *names):
+    out.mkdir(exist_ok=True)
+    for name in names:
+        (out / name).write_text("old", encoding="utf-8")
+
+
+class TestAnEarlierRun:
+    """Its pieces never lie among the new ones, and none is lost until the
+    piece that replaces it is written."""
+
+    def test_a_full_run_leaves_nothing_of_it(self, dem, tmp_path, defined):
+        out = tmp_path / "out"
+        _old_run(out, "A.stl", "A.frame.json", "border_A_09.stl",
+                 "group_Old.3mf")
+        report = _run(dem, tmp_path, defined)
+        assert report.set_aside == []
+        assert not (out / PA.PREVIOUS_DIR).exists()
+        assert (out / "A.stl").read_bytes() != b"old"
+
+    def test_a_failed_province_leaves_no_old_solid(self, dem, tmp_path):
+        out = tmp_path / "out"
+        _old_run(out, "A.stl", "far.stl", "far.frame.json")
+        far = box(1_000 * KM, 1_000 * KM, 1_100 * KM, 1_100 * KM)   # no DEM
+        report = PA.print_all(dem, out, {"A": A, "far": far},
+                              tmp_path / "work", res_m=RES, terrain=TERRAIN)
+        assert not (out / "far.stl").exists()
+        assert {p.name for p in report.set_aside} == {"far.stl",
+                                                      "far.frame.json"}
+        assert all(p.read_text() == "old" for p in report.set_aside)
+
+    def test_a_half_written_solid_is_not_left(self, dem, tmp_path,
+                                              monkeypatch):
+        def breaks(raster, boundary, out_path, *rest):
+            PA.Path(out_path).write_text("half", encoding="utf-8")
+            raise OSError("disk full")
+
+        monkeypatch.setattr(PA, "build_terrain", breaks)
+        report = _run(dem, tmp_path, None)
+        assert len(report.failed) == 2
+        assert not list((tmp_path / "out").glob("*.stl"))
+
+    def test_a_stopped_run_keeps_what_it_did_not_reach(self, dem, tmp_path,
+                                                       defined):
+        out = tmp_path / "out"
+        _old_run(out, "A.stl", "B.stl", "border_A_01.stl", "group_Old.3mf")
+        steps = []
+        report = _run(dem, tmp_path, defined,
+                      progress=lambda step, total, text: steps.append(step),
+                      cancelled=lambda: len(steps) >= 1)
+        assert report.cancelled
+        assert {p.name for p in out.glob("*.*")} == {"A.stl", "A.frame.json"}
+        assert {p.name for p in report.set_aside} == {
+            "B.stl", "border_A_01.stl", "group_Old.3mf"}
+
+    def test_a_second_stopped_run_does_not_lose_them(self, dem, tmp_path,
+                                                     defined):
+        _old_run(tmp_path / "out", "A.stl", "B.stl")
+        for _ in range(2):
+            report = _run(dem, tmp_path, defined, cancelled=lambda: True)
+        assert {p.name for p in report.set_aside} == {"A.stl", "B.stl"}
+
+    def test_one_that_cannot_be_moved_stops_the_run_untouched(
+            self, dem, tmp_path, defined, monkeypatch):
+        out = tmp_path / "out"
+        _old_run(out, "A.stl", "B.stl")
+        replace_file = PA.os.replace
+
+        def locked(src, dst):
+            if PA.Path(src).name == "B.stl":
+                raise PermissionError("in use")
+            replace_file(src, dst)
+
+        monkeypatch.setattr(PA.os, "replace", locked)
+        with pytest.raises(OSError, match="B.stl"):
+            _run(dem, tmp_path, defined)
+        assert (out / "A.stl").read_text() == "old"
+        assert (out / "B.stl").read_text() == "old"
+
+    def test_other_files_stay_where_they_are(self, dem, tmp_path, defined):
+        _old_run(tmp_path / "out", "notes.txt", "other.stl")
+        _run(dem, tmp_path, defined)
+        assert (tmp_path / "out" / "notes.txt").exists()
+        assert (tmp_path / "out" / "other.stl").exists()
+
+
 class TestTheBar:
 
     def test_the_bar_is_draped_at_its_own_resolution(self, dem, tmp_path,

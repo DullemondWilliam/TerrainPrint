@@ -48,6 +48,10 @@ tagged yet; `pyproject.toml` carries 0.1.0.
 
 ### Fixed
 
+- **Process All could leave old pieces among new ones.** After a province
+  failed, or a run was stopped, the last run's STLs stayed in the folder and
+  need not fit the new ones. They now move into `previous_run/`, and each is
+  deleted once its replacement is written.
 - **Stress results depended on the tile size.** The pre-filter's "upper bound"
   on a side's mass was not one, and dropped real necks (a 2 mm bar between two
   36 mm² squares, whenever it fell in one tile); the candidates were also
