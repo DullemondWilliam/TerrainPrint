@@ -492,7 +492,11 @@ is deleted once its replacement is written. If a piece fails, or you stop the
 run, its old version stays in `previous_run/`. It may not fit the new pieces, so
 don't print the two together.
 
-It writes:
+**Open Output Folder** (Ctrl+Shift+O), under it, shows that folder in your file
+browser. It is available whenever there are pieces there, including ones built
+before you opened the project.
+
+Process All writes:
 
 - `<province>.stl` with `<province>.frame.json` beside it, for each province;
 - `border_<province>_01.stl`, `_02` … for the bar's pieces, each named after the

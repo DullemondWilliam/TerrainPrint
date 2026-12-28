@@ -7,6 +7,9 @@ Notable changes to TerrainPrint. The format follows
 
 ### Added
 
+- **Open Output Folder**, under **Process All** on the STL tab, shows the folder
+  the pieces are in. It works as soon as a project with STLs already built is
+  opened.
 - **An icon**, on TerrainPrint's windows and its taskbar button: a mountain in two
   pieces joined by a dovetail. The drawings are in `assets/`.
 - **Printer settings on the Import tab.** **Bed width**, **Margin** and

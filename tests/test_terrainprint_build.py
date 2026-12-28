@@ -6,6 +6,7 @@ writes, and what becomes of the borders when a province changes.
 """
 
 import json
+from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
@@ -193,6 +194,61 @@ class TestOutputs:
         monkeypatch.setattr(shell.terrain, "start_print_all", started.append)
         shell.terrain.process_all()
         assert started[0]["out_dir"] == shell.project.stl_dir
+
+
+class TestOpenOutputFolder:
+    @pytest.fixture
+    def opened(self, monkeypatch):
+        """The folders shown; none really is."""
+        shown = []
+        monkeypatch.setattr(U.QDesktopServices, "openUrl",
+                            lambda url: shown.append(Path(url.toLocalFile())) or True)
+        return shown
+
+    @pytest.mark.parametrize("name", ["A.stl", "group_West.3mf"])
+    def test_a_project_already_built_can_open_it(self, shell, opened, name):
+        shell.project.stl_dir.mkdir(parents=True, exist_ok=True)
+        (shell.project.stl_dir / name).write_text("built earlier")
+        shell.build()
+        button = shell.terrain.btn_open_output
+        assert button.isEnabled()
+        button.click()
+        assert opened == [shell.project.stl_dir]
+
+    def test_nothing_built_nothing_to_open(self, shell, opened):
+        shell.build()
+        shell.terrain.btn_open_output.click()
+        assert not shell.terrain.btn_open_output.isEnabled() and not opened
+
+    def test_it_lights_when_a_run_ends(self, shell):
+        shell.build()
+        shell.terrain._set_busy(True)
+        shell.project.stl_dir.mkdir(parents=True, exist_ok=True)
+        (shell.project.stl_dir / "A.stl").write_text("new")
+        shell.terrain._set_busy(False)
+        assert shell.terrain.btn_open_output.isEnabled()
+
+    def test_a_folder_deleted_since_is_reported(self, shell, opened):
+        shell.project.stl_dir.mkdir(parents=True, exist_ok=True)
+        piece = shell.project.stl_dir / "A.stl"
+        piece.write_text("built earlier")
+        shell.build()
+        piece.unlink()
+        shell.project.stl_dir.rmdir()
+        shell.terrain.btn_open_output.click()
+        assert not opened and "no longer there" in shell.terrain.status.text()
+        assert not shell.terrain.btn_open_output.isEnabled()
+
+    def test_standalone_opens_where_the_run_wrote(self, qtbot, opened, tmp_path,
+                                                  monkeypatch):
+        window = U.TerrainEditorTester()
+        qtbot.addWidget(window)
+        monkeypatch.setattr(window, "_launch", lambda *a: None)
+        (tmp_path / "A.stl").write_text("new")
+        window.start_print_all({"out_dir": tmp_path, "provinces": {}, "bar": False})
+        window._set_busy(False)
+        window.btn_open_output.click()
+        assert opened == [tmp_path]
 
 
 class TestBorders:

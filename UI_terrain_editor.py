@@ -67,6 +67,8 @@ Workflow (stage 3)
                             its members' STLs; **Bambu Settings …**, under
                             Print groups, picks the Bambu Studio project
                             its printer and filaments are borrowed from.
+                            **Open Output Folder** shows the files, from this
+                            run or an earlier one.
 
 The whole run is here: national DEM in, printable province solid out, without
 leaving the window or touching QGIS.
@@ -80,7 +82,8 @@ Shift+Del removes a region; D defines the borders, E edits connectors, R
 resets and Del deletes the selected one; C reproject-and-crops, S builds the
 STL and B the border bar; Ctrl+S, Ctrl+Shift+S, Ctrl+B and Ctrl+Shift+B save
 the STL, the GeoTIFF, the borders and the border pieces, Ctrl+L loads
-saved borders back, and Ctrl+E processes everything; G groups provinces
+saved borders back, Ctrl+E processes everything and Ctrl+Shift+O opens the
+folder it wrote to; G groups provinces
 for printing, U ungroups them, and Ctrl+Shift+E picks the Bambu Studio
 project a group borrows its settings from.  Home, Alt+Left /
 Alt+Right, P and Z work the map's view, and the arrow keys pan it (Shift for
@@ -336,8 +339,8 @@ from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 from vispy import scene
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFileDialog,
                                QFrame, QGroupBox, QHBoxLayout, QLabel,
@@ -841,6 +844,7 @@ class TerrainEditorTester(QMainWindow):
         self._settings_timer.timeout.connect(self._write_settings)
         self._boundary_is_region = False     #: boundary came from the combo?
         self._output_dir: Path | None = None    #: set by ``pin_project``
+        self._printed_dir: Path | None = None   #: where Process All last wrote
         self._saved_borders_dir: Path | None = None
         self.background: Background | None = None   #: the picture and its place
         self._background_pixels = None       #: None too if it cannot be read
@@ -1532,7 +1536,20 @@ class TerrainEditorTester(QMainWindow):
             "with the CRS, Resample, Cut and Solid settings here. A province "
             "that fails is reported and the rest go on. Asks before writing "
             "over files already there.")
-        self.grp_everything = self._group("Everything", self.btn_print_all)
+        self.btn_open_output = self._button(
+            "Open Output Folder", self.open_output_folder, enabled=False)
+        self.btn_open_output.setToolTip(
+            "Show the folder Process All writes to. Needs an STL or a group "
+            "model there, from this run or an earlier one.")
+        # One above the other: side by side they make this the widest row,
+        # and the window too wide for a 1080p desktop.
+        everything = QWidget()
+        stack = QVBoxLayout(everything)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(4)
+        stack.addWidget(self.btn_print_all)
+        stack.addWidget(self.btn_open_output)
+        self.grp_everything = self._group("Everything", everything)
         self.grp_province = self._group("Province", self.province_combo)
         # The raster stage in two groups: the frame and pitch it is warped
         # to, then how it is cut -- and the run, which ends with the cut.
@@ -1824,6 +1841,7 @@ class TerrainEditorTester(QMainWindow):
                 (self.btn_build_bar, "B"),
                 (self.btn_save_bar, "Ctrl+Shift+B"),
                 (self.btn_print_all, "Ctrl+E"),
+                (self.btn_open_output, "Ctrl+Shift+O"),
                 (self.btn_bambu, "Ctrl+Shift+E"),
                 (self.btn_group, "G"),
                 (self.btn_ungroup, "U"),
@@ -1881,6 +1899,7 @@ class TerrainEditorTester(QMainWindow):
         """
         self._output_dir = Path(output_dir)
         self._saved_borders_dir = Path(borders_dir)
+        self._update_output_button()
         self.grp_dem.hide()
         self.grp_regions.hide()
         if background_file is not None:
@@ -2304,6 +2323,7 @@ class TerrainEditorTester(QMainWindow):
         self.btn_save_bar.setEnabled(self.bar is not None and not busy)
         self.btn_print_all.setEnabled(self.raster_path is not None
                                       and bool(self.targets) and not busy)
+        self._update_output_button()
         editable = self.connectors_editable() and not busy
         self.btn_edit_lobes.setEnabled(editable)
         if not self.connectors_editable() and self.btn_edit_lobes.isChecked():
@@ -2552,8 +2572,29 @@ class TerrainEditorTester(QMainWindow):
             return
         self.start_print_all(request)
 
+    def output_folder(self) -> Path:
+        """Where the pieces are: the project's folder, or else the one
+        Process All last wrote to, or would start in."""
+        return self._output_dir or self._printed_dir or DEFAULT_SAVE_DIR
+
+    def _update_output_button(self) -> None:
+        """Open Output Folder is live once there is a piece to find there."""
+        folder = self.output_folder()
+        self.btn_open_output.setEnabled(any(
+            next(folder.glob(kind), None) for kind in ("*.stl", "*.3mf")))
+
+    def open_output_folder(self) -> None:
+        """Show the output folder in the desktop's file browser."""
+        folder = self.output_folder()
+        if not folder.is_dir():              # deleted since the button lit
+            self._update_output_button()
+            self.status.setText(f"{folder} is no longer there.")
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.status.setText(f"Could not open {folder}.")
+
     def start_print_all(self, request: dict) -> None:
         """Run ``request`` off the UI thread, the progress bar counting."""
+        self._printed_dir = Path(request["out_dir"])
         self._set_busy(True)
         self.progress.setRange(0, max(1, len(request["provinces"])
                                       + (1 if request["bar"] else 0)))
@@ -2717,6 +2758,7 @@ class TerrainEditorTester(QMainWindow):
             return
         self.status.setText(f"Saved {len(self.bar.pieces)} border piece(s) "
                             f"to {folder}.")
+        self._update_output_button()
 
     # -- stage 2: editing connectors by hand ---------------------------------
     def connectors_editable(self) -> bool:
@@ -3600,6 +3642,7 @@ class TerrainEditorTester(QMainWindow):
 
     def _on_tab(self, index: int) -> None:
         """Tab 2 shows the borders; tabs 1 and 3 the raster."""
+        self._update_output_button()     # files come and go outside the app
         self._draw_map()
 
     # -- CRS ----------------------------------------------------------------
@@ -4084,6 +4127,7 @@ class TerrainEditorTester(QMainWindow):
         self.status.setText(
             f"Saved {self.stl_result.triangles:,} triangles to {target.name}, "
             f"with its frame in {target.with_suffix('.frame.json').name}.")
+        self._update_output_button()
 
     def _on_failed(self, message: str) -> None:
         self._teardown_thread()
