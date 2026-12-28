@@ -7,6 +7,10 @@ Notable changes to TerrainPrint. The format follows
 
 ### Added
 
+- **Auto Split**, on the Borders tab, adds the fewest splits it can find that make
+  every border piece fit the bed. It keeps clear of connectors and junctions,
+  never leaves a piece without a connector, and is one step to undo. Placing a
+  split by hand no longer takes a second or more on a map with bridges.
 - **Back and Next through the phases of a project**: Inputs, Clean Up, Borders,
   STLs. You can go on only when nothing is wrong with the phase you are in, and the
   bar says what to put right. **Build STLs** and the STL tab wait for the same.

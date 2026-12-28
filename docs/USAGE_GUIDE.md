@@ -421,11 +421,15 @@ dropped.*
    A connector that breaks a rule (it reaches two provinces, runs out of its
    province, or crowds another) turns **red**. It stays until you fix it, and
    nothing is built while one is red.
-5. **Plan the splits.** The bar is usually longer than the print bed. With
-   **Edit Splits** (X) on, click across the corridor to cut it there; select a
-   split and press **Remove** (Backspace) to take it away. A piece that will not
-   fit the bed at any angle is drawn red. **Pieces** lets you click a piece of
-   bar to leave it out of the build.
+5. **Plan the splits.** The bar is usually longer than the print bed. **Auto
+   Split** (Shift+X) adds the fewest splits it can find that make every piece fit,
+   clear of the connectors and junctions, and never leaves a piece without a
+   connector. It keeps the splits you already have, and one Undo takes its own
+   away. To place them yourself, or change what it did, turn on **Edit Splits** (X)
+   and click across the corridor to cut it there; select a split and press
+   **Remove** (Backspace) to take it away. A piece that will not fit the bed at any
+   angle is drawn red. **Pieces** lets you click a piece of bar to leave it out of
+   the build.
 6. **Group small provinces (optional).** Some provinces are too small to
    print well on their own, and the bar pieces between them are smaller still.
    Nova Scotia, New Brunswick and PEI are an example. Under **Print groups**,
@@ -640,8 +644,8 @@ make the connectors shallower.
 **A connector is red**: select it; the status line says which rule it breaks.
 Move, turn or shrink it until it turns back, or delete it.
 
-**A piece of bar is red**: it will not fit the bed at any angle. Add a split
-across it on the Borders tab.
+**A piece of bar is red**: it will not fit the bed at any angle. Press
+**Auto Split** on the Borders tab, or add a split across it yourself.
 
 **A bridge is dashed red**: it no longer reaches from one province to
 another. That can happen when a saved folder is loaded with different

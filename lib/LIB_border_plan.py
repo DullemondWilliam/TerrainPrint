@@ -355,8 +355,8 @@ class BorderDefinition:
     #: Define made it.
     loaded_from: str = ""
     #: Where the bar is cut into printable pieces: straight lines across the
-    #: corridor (:func:`split_at`), planned by hand.  Define makes none --
-    #: the bar is never split for you.
+    #: corridor (:func:`split_at`), planned by hand or by
+    #: ``LIB_auto_split``.  Define makes none.
     splits: list = field(default_factory=list)
     #: Pieces of the bar the user has taken out, each as a point inside it:
     #: a point rather than the piece, so a removal survives the splits
@@ -525,6 +525,12 @@ class BorderDefinition:
         drawn across the water, as one geometry, or None.  Kept until the
         corridor, the bridges or the provinces change."""
         return self._corridor_state()[0]
+
+    def share_corridor(self, other) -> None:
+        """Take the bar ``other`` has worked out, for a copy of it that
+        differs only in its splits: each bridge takes a second or so.  Used
+        only while it is still this one's bar."""
+        self._bar = other._bar
 
     def _corridor_state(self) -> tuple:
         key = (id(self.border), tuple(self.bridges), self.settings.mpm,

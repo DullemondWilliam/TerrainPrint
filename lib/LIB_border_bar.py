@@ -126,6 +126,7 @@ def split_at(definition, x: float, y: float):
     # tiny island), and those are no reason to refuse a split elsewhere.
     floor = MIN_PART_AREA_MM2 * p.mpm ** 2
     trial = replace(d, splits=d.splits + [cut])
+    trial.share_corridor(d)
     made = [piece for piece in trial.pieces() if piece.distance(cut) < eps]
     if any(piece.area < floor for piece in made):
         return None, (f"It would leave a piece under {MIN_PART_AREA_MM2:g} "

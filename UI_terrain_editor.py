@@ -263,7 +263,9 @@ a solid, both are the height of the ground there.  It never drops below
 top is flat at that thickness.  Changing any of those settings stales a draped
 bar.
 
-*The bar is cut where you plan it, never for you.*  **Edit Splits** (X) on
+*The bar is cut where you plan it.*  **Auto Split** (Shift+X) adds the fewest
+splits that bring every piece down to the bed (``LIB_auto_split``), as one Undo
+step, keeping those already there.  **Edit Splits** (X) on
 the Borders tab puts a split straight across the corridor where you click;
 click one to select it, and **Remove** (Backspace) takes it away.  Each is one
 Undo step, saved and loaded with the borders (``splits.geojson``), and Define
@@ -353,6 +355,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 # libraries; this file is the window over them.
 from lib.LIB_app_icon import set_app_icon
 from lib.LIB_app_log import start_logging
+from lib.LIB_auto_split import auto_split
 from lib.LIB_background import (DEFAULT_LAND, Background, BackgroundError,
                                 load_background, place_picture, read_picture,
                                 save_background)
@@ -1117,13 +1120,20 @@ class TerrainEditorTester(QMainWindow):
                                             enabled=False)
         self.btn_edit_splits.setCheckable(True)
         self.btn_edit_splits.setToolTip(
-            "Plan where the border bar is cut into printable pieces -- it is "
-            "never cut for you. With this on, click the corridor to put a "
+            "Plan by hand where the border bar is cut into printable pieces. "
+            "With this on, click the corridor to put a "
             "split straight across it there, click a split to select it, and "
             "Remove takes the selected one away; drag to pan. A split is "
             "refused through a connector. The bar is slate where a piece fits "
             "the bed and red where it is too big, here and in the 3D view.")
         self.btn_edit_splits.toggled.connect(self._on_splits_toggled)
+        self.btn_auto_split = self._button("Auto Split", self.auto_split,
+                                           enabled=False)
+        self.btn_auto_split.setToolTip(
+            "Add the fewest splits that make every border piece fit the bed, "
+            "clear of the connectors and junctions. Each piece keeps at least "
+            "one connector. Splits already there stay, and one Undo takes "
+            "these away again. Takes a few seconds on a large map.")
         self.btn_remove_split = self._button("Remove", self.remove_split,
                                              enabled=False)
         self.btn_remove_split.setToolTip("Remove the selected split.")
@@ -1263,7 +1273,7 @@ class TerrainEditorTester(QMainWindow):
             "By hand", self.btn_edit_lobes, self.btn_lobe_undo,
             self.btn_lobe_redo)
         self.grp_splits = self._group(
-            "Splits", self.btn_edit_splits, self.btn_remove_split,
+            "Splits", self.btn_auto_split, self.btn_edit_splits, self.btn_remove_split,
             self.btn_pick_pieces, self.lbl_pieces)
         self.grp_bridges = self._group(
             "Bridges", self.btn_draw_bridge, self.btn_remove_bridge)
@@ -1878,6 +1888,7 @@ class TerrainEditorTester(QMainWindow):
                 (self.btn_load_borders, "Ctrl+L"),
                 (self.btn_edit_lobes, "E"),
                 (self.btn_edit_splits, "X"),
+                (self.btn_auto_split, "Shift+X"),
                 (self.btn_remove_split, "Backspace"),
                 (self.btn_pick_pieces, "K"),
                 (self.btn_draw_bridge, "W"),
@@ -2381,6 +2392,7 @@ class TerrainEditorTester(QMainWindow):
             self.btn_edit_lobes.setChecked(False)
         splittable = self.splits_editable() and not busy
         self.btn_edit_splits.setEnabled(splittable)
+        self.btn_auto_split.setEnabled(splittable)
         if not self.splits_editable() and self.btn_edit_splits.isChecked():
             self.btn_edit_splits.setChecked(False)
         if self._selected_split is not None and (
@@ -2558,7 +2570,7 @@ class TerrainEditorTester(QMainWindow):
         big = len(d.too_big())
         if big:
             found.append(f"{big} border piece(s) are too big for the bed "
-                         "(red): add splits.")
+                         "(red): press Auto Split, or add splits by hand.")
         big = [d.groups[i].name for i in d.group_too_big()]
         if big:
             found.append(f"Too big for the bed: {', '.join(big)}. Take a "
@@ -2731,7 +2743,7 @@ class TerrainEditorTester(QMainWindow):
             text += f" Too big for the bed as one STL: {', '.join(big)}."
         if report.bar_too_big:
             text += (f" {report.bar_too_big} border piece(s) too big for "
-                     "the bed -- add splits.")
+                     "the bed -- press Auto Split on the Borders tab.")
         everything = report.everything
         if everything is not None and everything.error:
             text += f" The single 3MF FAILED: {everything.error}."
@@ -2999,6 +3011,31 @@ class TerrainEditorTester(QMainWindow):
                 "province: it comes apart at a second split on the ring. "
                 f"{self._pieces_text()}.")
         return True
+
+    def auto_split(self) -> None:
+        """Add the splits that make every piece fit the bed."""
+        if self._thread is not None or not self.splits_editable():
+            return
+        if not self.borders.too_big():
+            self.status.setText("Every border piece fits the bed already: no "
+                                "splits needed.")
+            return
+        self._set_busy(True)
+        self.status.setText("Finding where to split the bar …")
+        self._launch(CallWorker(auto_split, self.borders), self._on_auto_split)
+
+    def _on_auto_split(self, result) -> None:
+        self._teardown_thread()
+        self._set_busy(False)
+        left = (f" {result.left} piece(s) are still too big for the bed: there "
+                "is no clear place to split them. Move a connector out of the "
+                "way, or split them by hand." if result.left else "")
+        if not result.splits:
+            self.status.setText(f"No splits added.{left}")
+            return
+        self._commit_splits(self.borders.splits + result.splits,
+                            f"Added {len(result.splits)} split(s).{left}",
+                            selected=None)
 
     def remove_split(self) -> None:
         index = self._selected_split

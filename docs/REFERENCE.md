@@ -29,6 +29,7 @@ TerrainPrint/
 ├── lib/                               # The libraries, imported as lib.LIB_*
 │   ├── LIB_app_icon.py                # The icon on the windows and the taskbar button
 │   ├── LIB_app_log.py                 # Each window's log file
+│   ├── LIB_auto_split.py              # Choose the splits that make the border bar fit the bed
 │   ├── LIB_border_bar.py              # The border bar in its planned pieces: splits, build, colours
 │   ├── LIB_border_carry.py            # Hand edits put back when a province is reloaded
 │   ├── LIB_border_connectors.py       # Dovetail connectors; border extrusion; province pockets
