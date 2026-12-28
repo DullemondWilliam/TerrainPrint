@@ -32,6 +32,7 @@ missing, not an old one that no longer meets its neighbours.
 Pure (no Qt): the editor runs it off the UI thread, and tests call it.
 """
 
+import logging
 import os
 import time
 from dataclasses import dataclass, field
@@ -54,6 +55,8 @@ from lib.LIB_raster_plan import finest_res, needs_warp, plan_run
 from lib.LIB_raster_reproject import ReprojectParams, reproject_geotiff
 from lib.LIB_terrain_stl import (TerrainParams, _finish, _validate, _write,
                                  terrain_to_stl)
+
+log = logging.getLogger(__name__)
 
 #: Inside the output folder: pieces of earlier runs not yet built again.
 PREVIOUS_DIR = "previous_run"
@@ -313,6 +316,7 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
             if member:
                 pitches.append(res or native)
         except Exception as exc:          # one province's failure is reported
+            log.exception("%s failed", done.name)
             done.error = str(exc) or type(exc).__name__
             _drop(_solid_files(out_dir, name))       # one half written
 
@@ -350,6 +354,7 @@ def print_all(raster_path, out_dir, provinces: dict, work_dir, *,
             # split into fewer.
             _drop(aside.glob(f"{BORDER_STEM}_*.stl"))
         except Exception as exc:
+            log.exception("border bar failed")
             report.bar_error = str(exc) or type(exc).__name__
     elif report.cancelled or stop():
         report.cancelled = True
@@ -403,6 +408,7 @@ def _write_group(out_dir, definition, index, group, solids, bar,
             definition.settings.mpm, bed_mm=definition.settings.bed_mm,
             project_settings=bambu_settings)
     except Exception as exc:
+        log.exception("%s failed", done.name)
         done.error = str(exc) or type(exc).__name__
         return done
     written.bed_fits = index not in definition.group_too_big()

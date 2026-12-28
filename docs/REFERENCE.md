@@ -22,9 +22,11 @@ TerrainPrint/
 │   ├── Border/                        # Saved borders, connectors and splits
 │   └── STL/                           # The STLs to print
 ├── Projects/                          # One folder per project; only its README is tracked
+├── logs/                              # Each window's log (not tracked)
 ├── docs/                              # Usage guide, tool guides, design notes
 ├── harnesses/                         # One inspection window per library
 ├── lib/                               # The libraries, imported as lib.LIB_*
+│   ├── LIB_app_log.py                 # Each window's log file
 │   ├── LIB_border_bar.py              # The border bar in its planned pieces: splits, build, colours
 │   ├── LIB_border_connectors.py       # Dovetail connectors; border extrusion; province pockets
 │   ├── LIB_border_plan.py             # The Borders stage as data: settings, Define, Save / Load

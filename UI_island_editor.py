@@ -174,6 +174,7 @@ from PySide6.QtWidgets import (QApplication, QDoubleSpinBox, QFileDialog,
                                QProgressBar, QPushButton, QSizePolicy,
                                QSlider, QSpinBox, QVBoxLayout, QWidget)
 
+from lib.LIB_app_log import start_logging
 from lib.LIB_island_bridges import (BridgeParams, apply_bridges,
                                     load_bridge_params,
                                     plan_bridges)
@@ -447,6 +448,8 @@ GAP_MAX_SELECTION = 50
 # fills the widget: matplotlib widens the view rather than shrinking the axes
 # box. It logs a warning each time it does that, which here is the intended
 # behaviour on every zoom / resize, so drop just that message.
+log = logging.getLogger(__name__)
+
 logging.getLogger("matplotlib.axes._base").addFilter(
     lambda record: "to fulfill fixed data aspect" not in record.getMessage())
 
@@ -587,6 +590,7 @@ class BridgeWorker(QObject):
             # the islands nobody selected come through untouched.
             geom = apply_bridges(self._everything, plan.bridges)
         except Exception as exc:
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(plan, geom)
@@ -632,6 +636,7 @@ class StressWorker(QObject):
             else:
                 report = stress_points(self._geom, self._params)
         except Exception as exc:
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(report, time.perf_counter() - started)
@@ -2110,6 +2115,7 @@ class IslandEditor(QMainWindow):
             result = (erase_stroke(self.doc, points, width_km) if erasing
                       else draw_bridge(self.doc, points, width_km))
         except Exception as exc:
+            log.exception("Erase failed" if erasing else "Draw failed")
             QMessageBox.critical(self, "Erase failed" if erasing else "Draw failed",
                                  str(exc))
             self._redraw(preserve_view=True)
@@ -2267,6 +2273,7 @@ class IslandEditor(QMainWindow):
         try:
             merged = merge_islands(chosen, self._to_km(buffer_mm))
         except Exception as exc:
+            log.exception("Merge failed")
             QMessageBox.critical(self, "Merge failed", str(exc))
             return
         new_doc = _as_multi(unary_union([merged, *others]) if others else merged)
@@ -2443,6 +2450,7 @@ class IslandEditor(QMainWindow):
         try:
             kept = printable(self.doc, params)
         except Exception as exc:
+            log.exception("Amputate failed")
             QMessageBox.critical(self, "Amputate failed", str(exc))
             return
         finally:
@@ -2505,6 +2513,7 @@ class IslandEditor(QMainWindow):
         try:
             stripped = remove_lakes(self.doc)
         except Exception as exc:
+            log.exception("Remove lakes failed")
             QMessageBox.critical(self, "Remove lakes failed", str(exc))
             return
         self._apply("Remove lakes", _as_multi(stripped),
@@ -2541,6 +2550,7 @@ class IslandEditor(QMainWindow):
             self._scores = score_shapes(self.original_doc, self.doc,
                                         self._score_params())
         except Exception as exc:
+            log.exception("Scores failed")
             QMessageBox.critical(self, "Scores failed", str(exc))
             return
         finally:
@@ -3154,6 +3164,7 @@ class IslandEditor(QMainWindow):
         try:
             gdf = gpd.read_file(path)
         except Exception as exc:
+            log.exception("Import failed")
             QMessageBox.critical(self, "Import failed", str(exc))
             return False
         if gdf.empty:
@@ -3209,6 +3220,7 @@ class IslandEditor(QMainWindow):
             work = gdf.to_crs(EPSG_METRIC) if gdf.crs is not None else gdf
             baseline = _as_multi(unary_union(list(work.geometry)))
         except Exception as exc:
+            log.exception("No baseline")
             QMessageBox.warning(self, "No baseline",
                                 f"{exc}\n\nMeasuring against the opened file.")
             return doc
@@ -3239,6 +3251,7 @@ class IslandEditor(QMainWindow):
         try:
             out.to_file(path, driver="GeoJSON")
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
             return False
         self.undo_stack.setClean()
@@ -3406,6 +3419,7 @@ class IslandEditor(QMainWindow):
 
 
 def main() -> int:
+    start_logging("island_editor")
     app = QApplication(sys.argv)
     window = IslandEditor()
     window.show()

@@ -27,6 +27,8 @@ tagged yet; `pyproject.toml` carries 0.1.0.
 
 ### Added
 
+- **A log file for each window**, in `logs/`: warnings, and the full traceback
+  of the errors the windows report or that nothing caught.
 - Where the elevation model comes from (NRCan's MRDEM), with the QGIS steps
   and `gdalwarp` commands that make `Canada120m.tif`.
 - [Printing and Assembly](docs/PRINTING.md): what the pieces have been printed

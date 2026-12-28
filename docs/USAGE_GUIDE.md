@@ -521,6 +521,11 @@ For example, a 220 mm bed:
 
 ## 8. Troubleshooting
 
+**Something failed and the message is too short to help**: each window keeps a
+log in the `logs/` folder (`terrainprint.log`, `island_editor.log`,
+`terrain_editor.log`), with the full error. It can name folders on your
+computer, so read it before posting it anywhere.
+
 **"Pockets need the terrain built in EPSG:3347"**: set **CRS** on the STL tab
 back to EPSG:3347 and run **Reproject + Crop** again.
 

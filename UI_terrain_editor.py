@@ -334,6 +334,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 
 # The Borders stage, the connector rules, the bar and the raster planning are
 # libraries; this file is the window over them.
+from lib.LIB_app_log import start_logging
 from lib.LIB_border_bar import (BarResult, bar_vertex_colours, build_bar,
                                 build_draped_bar, split_at)
 from lib.LIB_border_connectors import _polys, lobe_at
@@ -470,6 +471,8 @@ class MapToolbar(NavigationToolbar):
 # The map keeps ``aspect="equal", adjustable="datalim"`` so it always fills the
 # canvas; matplotlib logs a warning each time it widens the view to do that,
 # which here is the intended behaviour on every zoom and resize.
+log = logging.getLogger(__name__)
+
 logging.getLogger("matplotlib.axes._base").addFilter(
     lambda record: "to fulfill fixed data aspect" not in record.getMessage())
 
@@ -620,6 +623,7 @@ class RunWorker(QObject):
                                  self._warp, self._clip, self._warp_path,
                                  self._out_path, keep_array=True)
         except Exception as exc:      # any raster/geometry failure reaches the UI
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(result)
@@ -648,6 +652,7 @@ class MeshWorker(QObject):
                                    self._connector,
                                    load_files(*settings_files()))
         except Exception as exc:      # any raster/geometry/mesh failure
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(result)
@@ -675,6 +680,7 @@ class PrintAllWorker(QObject):
                                progress=self.progress.emit,
                                cancelled=lambda: self._stop)
         except Exception as exc:      # what no single province could report
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(report)
@@ -695,6 +701,7 @@ class CallWorker(QObject):
         try:
             result = self._fn(*self._args)
         except Exception as exc:      # any geometry/mesh failure reaches the UI
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(result)
@@ -1794,6 +1801,7 @@ class TerrainEditorTester(QMainWindow):
             try:
                 geom, source_crs = load_region(path)
             except Exception as exc:
+                log.exception("%s not read", path)
                 failures.append(f"{path.name}: {exc}")
                 continue
             name = path.stem
@@ -2065,6 +2073,7 @@ class TerrainEditorTester(QMainWindow):
         try:
             written = self.write_borders(Path(folder))
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
             return
         self.status.setText(f"Saved {len(written)} file(s) to {folder}.")
@@ -2084,6 +2093,7 @@ class TerrainEditorTester(QMainWindow):
         try:
             definition = read_borders(Path(folder), self.border_settings())
         except Exception as exc:
+            log.exception("Load failed")
             QMessageBox.critical(self, "Load failed", str(exc))
             return
         if not self.adopt_borders(definition):
@@ -2331,7 +2341,7 @@ class TerrainEditorTester(QMainWindow):
         try:
             return read_project_settings(path)
         except (OSError, ValueError) as exc:
-            logging.getLogger(__name__).warning(
+            log.warning(
                 "print.bambu_project not read: %s", exc)
             return None
 
@@ -2414,6 +2424,7 @@ class TerrainEditorTester(QMainWindow):
             for piece, name in zip(self.bar.pieces, self.bar.file_names()):
                 piece.export(str(Path(folder) / name))
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
             return
         self.status.setText(f"Saved {len(self.bar.pieces)} border piece(s) "
@@ -3367,6 +3378,7 @@ class TerrainEditorTester(QMainWindow):
         try:
             self._load_raster(Path(path), overview)
         except Exception as exc:
+            log.exception("Could not open the GeoTIFF")
             QMessageBox.critical(self, "Could not open the GeoTIFF", str(exc))
             return False
 
@@ -3774,6 +3786,7 @@ class TerrainEditorTester(QMainWindow):
             shutil.copyfile(self.stl_result.frame_path,
                             target.with_suffix(".frame.json"))
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
             return
         self.status.setText(
@@ -4192,6 +4205,7 @@ class TerrainEditorTester(QMainWindow):
             # raster is exactly the one just inspected.
             shutil.copyfile(self.result.path, path)
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
             return
         self.status.setText(
@@ -4236,6 +4250,7 @@ class TerrainEditorTester(QMainWindow):
 
 
 def main() -> int:
+    start_logging("terrain_editor")
     app = QApplication(sys.argv)
     vispy.use(app="pyside6")          # before the window builds its scene
     window = TerrainEditorTester()

@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGroupBox, QHBoxLayout
                                QProgressBar, QPushButton, QSizePolicy, QSpinBox,
                                QStackedWidget, QVBoxLayout, QWidget)
 
+from lib.LIB_app_log import start_logging
 from lib.LIB_border_plan import read_borders
 from lib.LIB_island_merging import _polygons
 from lib.LIB_map_scale import grouped, km_per_mm, to_km
@@ -137,6 +138,7 @@ def load_map(provinces, surrounding, crs, cancelled=lambda: False) -> MapLayers:
             try:
                 keep(path, read_province(path, crs).simplify(MAP_TOLERANCE_M))
             except Exception as exc:
+                log.exception("%s not read", path)
                 layers.problems.append(f"{Path(path).name}: {exc}")
     return layers
 
@@ -181,7 +183,7 @@ class Job(QObject):
         except PreviewCancelled:
             self.done.emit(self, None)     # nobody is waiting for this answer
         except Exception as exc:
-            log.warning("%s job failed: %s", self.kind, exc)
+            log.exception("%s job failed", self.kind)
             self.failed.emit(self, str(exc))
         else:
             self.done.emit(self, result)
@@ -1324,6 +1326,7 @@ class TerrainPrint(QMainWindow):
         try:
             definition = read_borders(folder, self.terrain.border_settings())
         except Exception as exc:
+            log.exception("Saved borders not loaded")
             QMessageBox.warning(self, "Saved borders not loaded", str(exc))
             return
         if self.terrain.adopt_borders(definition):
@@ -1348,6 +1351,7 @@ class TerrainPrint(QMainWindow):
             shutil.rmtree(folder, ignore_errors=True)
             temporary.replace(folder)
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
             return False
         return True
@@ -1475,6 +1479,7 @@ class TerrainPrint(QMainWindow):
 
 
 def main() -> int:
+    start_logging("terrainprint")
     app = QApplication(sys.argv)
     window = TerrainPrint()
     window.show()
