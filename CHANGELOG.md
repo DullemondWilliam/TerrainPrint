@@ -1,10 +1,11 @@
 # Changelog
 
 Notable changes to TerrainPrint. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No version has been
-tagged yet; `pyproject.toml` carries 0.1.0.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
+
+## 0.2.0 — 2026-12-27
 
 ### Changed
 
@@ -27,11 +28,16 @@ tagged yet; `pyproject.toml` carries 0.1.0.
 
 ### Added
 
-- **Provinces cleaned separately get their whole border bar.** Their shared
-  edges could differ by a few micrometres, and Define then saw no shared border
-  and left the corridor out: most of the NWT's borders with Alberta and
-  Saskatchewan, for instance. Edges within a metre on the ground now count as
-  one.
+- **One window for the whole job** (`UI_terrainprint.py`). It opens on a list of
+  your projects, each with its own folder for its inputs, cleaned provinces,
+  borders and STLs. It holds both editors, shows what cleaning a province
+  changed, sets the print scale, and names the provinces that changed since the
+  borders were made. The two editors still run on their own.
+- **Print groups.** Provinces can be printed together as one multi-colour
+  Bambu Studio 3MF, with the border bar between them fused in rather than held
+  by connectors.
+- **Bridges.** Draw a strip of border bar across water, so that an island is
+  printed held to the rest.
 - **Reload Provinces keeps the work done by hand.** The borders are defined
   again on the changed provinces, and connectors, splits, removed pieces,
   bridges and print groups go back where they still fit. A connector you placed
@@ -64,6 +70,11 @@ tagged yet; `pyproject.toml` carries 0.1.0.
 
 ### Fixed
 
+- **Provinces cleaned separately get their whole border bar.** Their shared
+  edges could differ by a few micrometres, and Define then saw no shared border
+  and left the corridor out: most of the NWT's borders with Alberta and
+  Saskatchewan, for instance. Edges within a metre on the ground now count as
+  one.
 - **Process All could leave old pieces among new ones.** After a province
   failed, or a run was stopped, the last run's STLs stayed in the folder and
   need not fit the new ones. They now move into `previous_run/`, and each is
