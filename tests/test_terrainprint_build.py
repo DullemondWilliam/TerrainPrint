@@ -304,19 +304,74 @@ class TestBorders:
         shell.reload_provinces()
         assert shell.terrain is terrain and terrain.borders is not None
 
-    def test_reloading_reads_the_new_shape_and_keeps_the_saved_borders(self, shell, qtbot,
-                                                                       files):
+    def test_reloading_puts_a_hand_placed_connector_back(self, shell, qtbot, files):
         shell.build()
         define(shell, qtbot)
-        shell.leave_terrain()
+        terrain = shell.terrain
+        assert terrain.add_connector(X + 8_000, Y + 100_000)
+        mine = terrain.borders.lobes[-1]
         clean(shell, files["east"], box(X, Y, X + SIZE, Y + 200_000))
-        shell.build()
-        shell.reload_provinces()
-        assert shell.terrain.borders is None
+        shell.reload_provinces()               # straight from an unsaved edit
+        settle(qtbot, shell)
+        assert shell.terrain is not terrain
         assert shell.terrain.region_paths["CAN_East"] \
             == shell.project.cleaned_path(files["east"])
+        new = shell.terrain.borders
+        assert new.by_hand().count(True) == 1
+        assert min(lobe.hausdorff_distance(mine) for lobe in new.lobes) < 1.0
+        assert "1 connector(s) of yours kept" in shell.terrain.status.text()
         assert not shell.btn_reload.isEnabled()
-        assert (shell.project.borders_dir / "borders.geojson").is_file()
+
+    def test_one_that_no_longer_fits_comes_back_red(self, shell, qtbot, files):
+        shell.build()
+        define(shell, qtbot)
+        assert shell.terrain.add_connector(X + 8_000, Y + 250_000)
+        clean(shell, files["east"], box(X, Y, X + SIZE, Y + 200_000))
+        shell.reload_provinces()
+        settle(qtbot, shell)
+        terrain = shell.terrain
+        assert sum(bool(code) for code in terrain.borders.faults()) == 1
+        assert "no longer fitting (red)" in terrain.status.text()
+
+    def test_reloading_keeps_the_settings_the_borders_had(self, shell, qtbot, files):
+        shell.build()
+        shell.terrain.width_spin.setValue(3.0)
+        define(shell, qtbot)
+        clean(shell, files["east"], box(X, Y, X + SIZE, Y + 200_000))
+        shell.reload_provinces()
+        settle(qtbot, shell)
+        assert shell.terrain.borders.settings.width_mm == 3.0
+
+    def test_a_failed_reload_keeps_the_work_for_the_next_define(
+            self, shell, qtbot, files, monkeypatch):
+        shell.build()
+        define(shell, qtbot)
+        shell.terrain.add_connector(X + 8_000, Y + 100_000)
+        clean(shell, files["east"], box(X, Y, X + SIZE, Y + 200_000))
+        with monkeypatch.context() as patch:
+            patch.setattr(U, "redefine_borders",
+                          lambda *a: (_ for _ in ()).throw(ValueError("no")))
+            shell.reload_provinces()
+            settle(qtbot, shell)
+        assert shell.terrain.borders is None
+        saved = gpd.read_file(shell.project.borders_dir / "connectors.geojson")
+        assert saved["by_hand"].sum() == 1     # saved before anything was closed
+        shell.leave_terrain()
+        clean(shell, files["east"], box(X, Y, X + SIZE, Y + 210_000))
+        shell.build()                          # changed again: still not lost
+        settle(qtbot, shell)
+        assert shell.terrain.borders.by_hand().count(True) == 1
+
+    def test_borders_that_cannot_be_saved_stop_the_reload(self, shell, qtbot, files,
+                                                          monkeypatch):
+        shell.build()
+        define(shell, qtbot)
+        terrain = shell.terrain
+        clean(shell, files["east"], box(X, Y, X + SIZE, Y + 200_000))
+        monkeypatch.setattr(terrain, "write_borders",
+                            lambda folder: (_ for _ in ()).throw(OSError("full")))
+        shell.reload_provinces()
+        assert shell.terrain is terrain and terrain.borders is not None
 
     def test_with_no_borders_a_change_is_simply_read(self, shell, files):
         shell.build()

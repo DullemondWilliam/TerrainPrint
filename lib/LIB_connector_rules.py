@@ -258,7 +258,7 @@ def reshape_connectors(definition: BorderDefinition,
     return kept, dropped
 
 
-def _standing_lobes(lobes, definition, p: ConnectorParams):
+def _standing_lobes(lobes, definition, p: ConnectorParams, beside=()):
     """
     The generated ``lobes`` that may stand, in order, and why the rest may
     not: ``(kept, {fault code: count})``.
@@ -266,7 +266,8 @@ def _standing_lobes(lobes, definition, p: ConnectorParams):
     Each is held to the rules a hand-placed connector is (:func:`_fault`)
     against the ones already kept, so no two pockets run together and none
     leaves the province it keys into.  First come, first kept: along a seam
-    that is the order they were spaced in.
+    that is the order they were spaced in.  ``beside`` are connectors
+    standing already: held against, but not returned.
 
     And to one more, here only: it must not cross the border line between
     two printed provinces.  In the inside corner of a bend -- Victoria
@@ -277,9 +278,10 @@ def _standing_lobes(lobes, definition, p: ConnectorParams):
     """
     land = definition.land()
     line = definition.border_line()
+    beside = list(beside)
     kept, reasons = [], {}
     for lobe in lobes:
-        code = _fault(lobe, definition, kept, p, land)
+        code = _fault(lobe, definition, beside + kept, p, land)
         if not code and line is not None and lobe.intersects(line):
             code = "crosses_line"
         if code:

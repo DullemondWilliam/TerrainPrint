@@ -32,7 +32,7 @@ from pathlib import Path
 
 import geopandas as gpd
 from shapely import STRtree
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import polygonize
 from shapely.ops import unary_union
 
@@ -337,6 +337,9 @@ class BorderDefinition:
     #: Why: fault code (see ``FAULTS``) -> how many.
     drop_reasons: dict = field(default_factory=dict)
     lobes_edited: bool = False     #: moved, added or deleted by hand since
+    #: Where Define's own connectors meet the corridor edge, as (x, y): how
+    #: :meth:`by_hand` tells them from the user's.
+    placed: list = field(default_factory=list)
     #: The folder it was read back from (:func:`read_borders`), or "" when
     #: Define made it.
     loaded_from: str = ""
@@ -459,6 +462,23 @@ class BorderDefinition:
                     codes[i] = "on_split"
         self._fault_answer = (ids, codes)
         return list(codes)
+
+    def by_hand(self) -> list:
+        """For each connector, whether the user placed, turned or resized
+        it.  One of Define's own still stands square and full size where
+        Define put it (:attr:`placed`), whatever has been done around it."""
+        if self.border is None or not self.placed:
+            return [True for _ in self.lobes]
+        p = self.settings.connector_params()
+        near = 1e-3 * p.mpm
+        spots = STRtree([Point(xy) for xy in self.placed])
+        out = []
+        for lobe in self.lobes:
+            x, y, angle, scale = lobe_pose(lobe, self.border, p)
+            own = (abs(angle) < 0.05 and abs(scale - 1.0) < 1e-3
+                   and len(spots.query(Point(x, y), "dwithin", near)) > 0)
+            out.append(not own)
+        return out
 
     def _check_fault_key(self) -> None:
         """Forget every measurement made under other settings, another
@@ -834,6 +854,9 @@ def define_borders(targets: dict, surrounding: dict,
         result.lobes, result.drop_reasons = _standing_lobes(
             lobes, result, s.connector_params())
         result._passed(result.lobes)
+        result.placed = [lobe_pose(lobe, result.border,
+                                   s.connector_params())[:2]
+                         for lobe in result.lobes]
         result.lobes_dropped = sum(result.drop_reasons.values())
     return result
 
@@ -974,9 +997,17 @@ def read_borders(folder: Path, settings: "BorderSettings | None" = None):
     if connectors.exists():
         # As written, corner order and all: a connector's turn and size are
         # read off its corners (lobe_pose), so the ring is never re-oriented.
+        frame = read(connectors)
         result.lobes = [Polygon(geom.exterior.coords)
-                        for geom in read(connectors).geometry]
+                        for geom in frame.geometry]
         result.lobes_edited = True
+        # A folder saved before 2026-12-27 does not say which are Define's
+        # own; they all count as the user's then, so none is let go.
+        if "by_hand" in frame.columns:
+            p = settings.connector_params()
+            result.placed = [
+                lobe_pose(lobe, border, p)[:2] for lobe, hand
+                in zip(result.lobes, frame["by_hand"]) if not hand]
     splits = folder / SPLITS_NAME
     if splits.exists():
         result.splits = [LineString(geom.coords)
@@ -1084,7 +1115,8 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
         frame = gpd.GeoDataFrame(
             {"name": [f"connector_{i}" for i in range(1, len(d.lobes) + 1)],
              "angle_deg": [round(pose[2], 3) for pose in poses],
-             "scale": [round(pose[3], 4) for pose in poses]},
+             "scale": [round(pose[3], 4) for pose in poses],
+             "by_hand": d.by_hand()},
             geometry=list(d.lobes), crs=EPSG_WORKING)
         frame.to_crs(default_crs).to_file(connectors, driver="GeoJSON")
         written.append(connectors)

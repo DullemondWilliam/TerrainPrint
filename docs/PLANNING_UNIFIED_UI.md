@@ -22,7 +22,8 @@ folder. What is built differs from Phases 0 to 3 below:
   import buttons are hidden.
 - **Back to Project** saves `borders/` with `sources.json`, the SHA-256 of each
   file read. A changed province keeps the old borders in use and is named on the
-  page until **Reload Provinces**. Connectors are not reapplied yet.
+  page until **Reload Provinces**, which defines them again and puts the hand
+  work back (`LIB_border_carry.py`). Misfits are kept in red.
 
 The VisPy check in Phase 1 passed on a real display: the preview drew after a
 scene change on a hidden page, and after switching away and back.

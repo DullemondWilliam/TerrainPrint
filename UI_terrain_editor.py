@@ -337,6 +337,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 from lib.LIB_app_log import start_logging
 from lib.LIB_border_bar import (BarResult, bar_vertex_colours, build_bar,
                                 build_draped_bar, split_at)
+from lib.LIB_border_carry import redefine_borders
 from lib.LIB_border_connectors import _polys, lobe_at
 from lib.LIB_border_plan import (EPSG_WORKING, SHAPE_FIELDS, Bridge,
                                  BorderDefinition, BorderSettings, PrintGroup,
@@ -815,6 +816,8 @@ class TerrainEditorTester(QMainWindow):
         self._bridge_points: list = []
         #: Bridges kept for the next Define while the borders are stale.
         self._kept_bridges: list = []
+        #: Borders whose hand work the next Define puts back (redefine_from).
+        self.carried = None
         self._lobe_undo: list = []
         self._lobe_redo: list = []
         self._press = None
@@ -1895,10 +1898,32 @@ class TerrainEditorTester(QMainWindow):
         self._set_busy(True)
         self.border_report.setText("Simplifying, carving the corridor, "
                                    "placing connectors …")
+        if self.carried is not None:
+            self._launch(CallWorker(redefine_borders, dict(self.targets),
+                                    dict(self.surrounding),
+                                    self.border_settings(), self.carried),
+                         self._on_carried)
+            return
         self._launch(CallWorker(define_borders, dict(self.targets),
                                 dict(self.surrounding),
                                 self.border_settings()),
                      self._on_borders)
+
+    def redefine_from(self, old: BorderDefinition) -> None:
+        """Define the borders on the provinces as they are now, with the
+        settings of ``old`` and the work done on it by hand put back.  Should
+        that fail, ``old`` waits for the next Define."""
+        self._show_settings(old.settings)
+        self.carried = old
+        self.tabs.setCurrentIndex(1)
+        self.define()
+
+    def _on_carried(self, result) -> None:
+        self._teardown_thread()
+        self._set_busy(False)
+        definition, report = result
+        self.apply_borders(definition)
+        self.status.setText(report.text())
 
     def _on_borders(self, definition) -> None:
         self._teardown_thread()
@@ -1924,6 +1949,7 @@ class TerrainEditorTester(QMainWindow):
         self._selected_bridge = None
         self._bridge_points = []
         self._kept_bridges = []
+        self.carried = None
         self._lobe_undo.clear()
         self._lobe_redo.clear()
         self._invalidate_bar()
@@ -2115,9 +2141,17 @@ class TerrainEditorTester(QMainWindow):
                 "Borders not loaded: add these provinces on the Import tab "
                 f"first -- {', '.join(missing)}.")
             return False
-        # The controls take the saved settings without reading them as a
-        # change: a change would discard the definition being loaded.
-        s = definition.settings
+        self._show_settings(definition.settings)
+        # Everything outside the definition comes from the window: the
+        # surrounding regions are drawn as context, as Define draws them.
+        for name, geom in self.surrounding.items():
+            definition.simplified.setdefault(name, geom)
+        self.apply_borders(definition)
+        return True
+
+    def _show_settings(self, s: BorderSettings) -> None:
+        """Set the Borders controls to ``s`` without reading it as a change:
+        a change would discard the definition ``s`` belongs to."""
         for widget, value in ((self.coast_spin, s.coast_tol_mm),
                               (self.internal_spin, s.internal_tol_mm),
                               (self.min_seg_spin, s.min_segment_mm),
@@ -2134,12 +2168,6 @@ class TerrainEditorTester(QMainWindow):
         self.chk_connectors.blockSignals(True)
         self.chk_connectors.setChecked(s.connectors)
         self.chk_connectors.blockSignals(False)
-        # Everything outside the definition comes from the window: the
-        # surrounding regions are drawn as context, as Define draws them.
-        for name, geom in self.surrounding.items():
-            definition.simplified.setdefault(name, geom)
-        self.apply_borders(definition)
-        return True
 
     # -- stage 3: which province --------------------------------------------
     def _refresh_provinces(self) -> None:

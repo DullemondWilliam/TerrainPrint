@@ -189,8 +189,20 @@ has none, so there is nothing to import. **Process All** writes to `stl/` withou
 asking where, and **Back to Project** saves the borders, connectors and splits in
 `borders/`, ready for next time. If a province changes after that, the borders stay
 in use and the page names what changed. Press **Reload Provinces** when you want
-the new shape; you then define the borders again, so connectors placed by hand
-are lost once you return with new borders.
+the new shape. The borders are defined again on it, and your connectors, splits,
+removed pieces, bridges and print groups are put back:
+
+- A connector you placed, turned or resized follows its border if that moved a
+  little (up to two corridor widths). If it no longer fits, it stays, in red:
+  move, turn, resize or delete it before you build.
+- A connector Define placed is replaced if it no longer fits. One you deleted
+  stays deleted.
+- A split, removed piece, bridge or group that no longer means anything is
+  dropped, and the status line says how many were.
+
+Borders saved before this was added do not record who placed each connector, so
+all of theirs count as yours. Only **Reload Provinces** does this: changing a
+border setting and pressing **Define Borders** still starts the connectors afresh.
 
 The two editors work the same way:
 

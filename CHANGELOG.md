@@ -27,6 +27,11 @@ tagged yet; `pyproject.toml` carries 0.1.0.
 
 ### Added
 
+- **Reload Provinces keeps the work done by hand.** The borders are defined
+  again on the changed provinces, and connectors, splits, removed pieces,
+  bridges and print groups go back where they still fit. A connector you placed
+  that no longer fits is kept, in red, to fix or delete. `connectors.geojson`
+  now records which connectors were placed by hand (`by_hand`).
 - **A log file for each window**, in `logs/`: warnings, and the full traceback
   of the errors the windows report or that nothing caught.
 - Where the elevation model comes from (NRCan's MRDEM), with the QGIS steps

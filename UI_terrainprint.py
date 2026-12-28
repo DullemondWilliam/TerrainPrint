@@ -30,7 +30,8 @@ Workflow
 6. **Back to Project** — saves the borders in ``borders``, with the SHA-256 of each
    file they came from. They are loaded on the way back in. If a province has
    changed since, they stay in use and the page says so until **Reload Provinces**
-   is pressed, because defining borders again loses connectors placed by hand.
+   is pressed. That defines them again on the new shapes and puts the work done
+   by hand back; a connector that no longer fits is kept, in red.
 7. **Close Project** — back to the start page.
 """
 
@@ -411,9 +412,10 @@ class TerrainPrint(QMainWindow):
         self.btn_reload = QPushButton("Reload Provinces")
         self.btn_reload.clicked.connect(self.reload_provinces)
         self.btn_reload.setToolTip(
-            "Read the provinces again, after one has changed. The borders must "
-            "then be defined again, so connectors placed by hand are lost once "
-            "new borders replace the saved ones.")
+            "Read the provinces again, after one has changed, and define the "
+            "borders on the new shapes. Your connectors, splits, bridges and "
+            "groups are put back; a connector placed by hand that no longer "
+            "fits is kept, in red.")
         self.lbl_terrain = QLabel()
         self.lbl_terrain.setSizePolicy(QSizePolicy.Policy.Ignored,
                                        QSizePolicy.Policy.Preferred)
@@ -1277,8 +1279,7 @@ class TerrainPrint(QMainWindow):
         if self.terrain is None:
             self._open_terrain()
         elif self._changed_sources() and self.terrain.borders is None:
-            self._close_terrain()              # no borders to lose
-            self._open_terrain(saved_borders=False)
+            self._read_provinces_again()       # no borders to ask about
         self.stack.setCurrentWidget(self.terrain_page)
         self._sync_terrain_bar()
         self._update_title()
@@ -1394,21 +1395,36 @@ class TerrainPrint(QMainWindow):
         self.lbl_terrain.setText(" ".join(notes))
 
     def reload_provinces(self) -> None:
-        """Read the provinces afresh, once sure the borders may go."""
+        """Read the provinces afresh and define the borders again on them,
+        with the work done by hand put back."""
         if self.terrain.busy:
             self.terrain.status.setText("Wait for this run to finish first.")
             return
         if self.terrain.borders is not None and QMessageBox.question(
                 self, "Reload provinces",
-                "The borders must then be defined again. The saved ones stay in "
-                "the project until new ones replace them. Reload?",
+                "The borders will be defined again from the new shapes. Your "
+                "connectors, splits, bridges and groups are put back where "
+                "they still fit. A connector you placed that no longer fits "
+                "is kept in red, for you to fix or delete. Reload?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
             return
-        self._close_terrain()
-        self._open_terrain(saved_borders=False)
+        # What is on the page is saved first, so whatever becomes of the new
+        # borders, closing the project returns to these.
+        if not self._save_borders():
+            return
+        self._read_provinces_again()
         self._sync_terrain_bar()
         self.terrain.canvas.setFocus()
+
+    def _read_provinces_again(self) -> None:
+        """A new terrain page on the provinces as they are now, taking over
+        the borders on the old one, or those still waiting for a Define."""
+        old = self.terrain.borders or self.terrain.carried
+        self._close_terrain()
+        self._open_terrain(saved_borders=False)
+        if old is not None:
+            self.terrain.redefine_from(old)
 
     def leave_terrain(self) -> None:
         """Return to the project page, with the borders saved."""
