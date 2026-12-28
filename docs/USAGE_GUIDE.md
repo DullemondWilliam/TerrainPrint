@@ -357,6 +357,12 @@ the latest result of the tab you're on.
 - **Add Surrounding …** (Ctrl+Shift+P) adds regions that shape the borders but
   are never printed, such as the US states along the frontier.
 - **Remove** (Shift+Del) takes a region out of the list.
+- **Printer** is what you print on. **Bed width** and **Margin** (kept clear
+  along each edge) decide which pieces of the border bar are too big and drawn
+  red. The bed is taken as square, so enter the shorter side of one that is
+  not. **Nozzle** sets the thinnest connector neck allowed. They are kept for
+  every project on this computer, and changing one leaves your borders as they
+  are.
 
 ### Tab 2 · Borders
 
@@ -533,19 +539,16 @@ Most settings are on screen. A few are only in the files: edit
 | Setting | Default | What it is |
 |---|---|---|
 | `print.scale` | 8000000 | The map scale, 1 : this. |
-| `print.bed_mm` | 256 | Your printer's bed size. |
-| `print.bed_margin_mm` | 10 | Kept clear on each side of the bed. |
 | `print.border_thickness_mm` | 2.0 | The border bar's minimum height. |
 | `print.dovetail_mm` | 1.0 | The connector layer's height, and the pocket depth. |
 | `print.border_res_m` | 1000 | The DEM resolution the bar's top is draped at. |
 | `print.bambu_project` | (none) | The Bambu Studio project print groups copy their printer and filaments from (**Bambu Settings …**). |
-| `seam.nozzle_mm` | 0.4 | Your nozzle width: the shortest run worth printing. |
 | `terrain.max_triangles` | 3000000 | The most triangles a province STL may have. |
 
-For example, a 220 mm bed:
+For example, a border bar at least 3 mm tall:
 
 ```json
-{ "print": { "bed_mm": 220.0 } }
+{ "print": { "border_thickness_mm": 3.0 } }
 ```
 
 ---

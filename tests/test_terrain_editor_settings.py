@@ -66,8 +66,8 @@ def _value(widget):
 
 
 def test_the_table_covers_every_border_setting():
-    # The scale and the printer have no control on the Borders tab: they are
-    # read from the config files, never turned there.
+    # The scale and the printer have no control on the Borders tab: the bed
+    # and nozzle are on the Import tab, the rest only in the config files.
     printer = {BP._BORDER_SETTINGS_KEYS[f] for f in BP.PRINTER_FIELDS}
     keyed = set(BP._BORDER_SETTINGS_KEYS.values()) - {"print.scale"} - printer
     assert keyed == {key for key, _ in U.SAVED_BORDER_SETTINGS}
@@ -142,3 +142,38 @@ def test_the_triangle_limit_is_kept(window, _fixed_config):
     assert isinstance(_local(_fixed_config)["terrain"]["max_triangles"], int)
     reopened = U.TerrainEditorTester()
     assert reopened.tri_spin.value() == 4_000_000
+
+
+PRINTER_TURNED = {"bed_mm": 220.0, "bed_margin_mm": 5.0, "nozzle_mm": 0.6}
+
+
+@pytest.mark.parametrize("field, key, control", U.SAVED_PRINTER_SETTINGS)
+def test_the_printer_opens_as_shipped_and_is_kept(qtbot, window, field, key,
+                                                  control):
+    spin = getattr(window, control)
+    assert window.grp_printer.isAncestorOf(spin)
+    assert spin.value() == pytest.approx(config.shipped(key))
+    spin.setValue(PRINTER_TURNED[field])
+    # Used at once, before the file is written...
+    assert getattr(window.border_settings(), field) == PRINTER_TURNED[field]
+    if field != "nozzle_mm":
+        assert getattr(window._terrain_params(), field) == PRINTER_TURNED[field]
+    # ...and there for the next launch.
+    window._write_settings()
+    again = U.TerrainEditorTester()
+    qtbot.addWidget(again)
+    assert getattr(again, control).value() == PRINTER_TURNED[field]
+
+
+def test_a_bed_is_taken_once_it_is_typed_in_full(window):
+    seen = []
+    window.bed_spin.valueChanged.connect(seen.append)
+    window.bed_spin.lineEdit().selectAll()
+    window.bed_spin.lineEdit().insert("220")
+    assert seen == []
+    window.bed_spin.interpretText()
+    assert seen == [220.0]
+
+
+def test_the_widest_margin_leaves_some_of_the_narrowest_bed():
+    assert U.BED_RANGE_MM[0] > 2 * U.BED_MARGIN_RANGE_MM[1]

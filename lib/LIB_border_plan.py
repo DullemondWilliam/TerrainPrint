@@ -330,6 +330,8 @@ class BorderDefinition:
     #: Shared arcs measured against the printer, not against the filters --
     #: the same rule LIB_shared_border reports by.
     short_segments: int = 0
+    #: The nozzle those runs were counted against; the printer may change after.
+    nozzle_mm: float = _shipped("seam.nozzle_mm")
     spikes: int = 0
     #: Area two simplified targets both claimed, before it was handed back.
     #: A shared arc is one line for both sides, but straightened at the
@@ -831,6 +833,7 @@ def define_borders(targets: dict, surrounding: dict,
     result.vertices_after = sum(_vertex_count(g)
                                 for g in result.simplified.values())
     nozzle = s.nozzle_mm * mpm
+    result.nozzle_mm = s.nozzle_mm
     spike = s.spike_angle_deg
     result.short_segments = sum(_count_short(seg.tolist(), nozzle)
                                 for seg in internal)

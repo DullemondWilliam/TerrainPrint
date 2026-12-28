@@ -1113,6 +1113,38 @@ class TestTooBigIsRed:
         assert window.borders.too_big() == [0]
         assert self._faces(window, U.TOO_BIG_COLOUR)
 
+    def test_a_smaller_bed_reddens_a_defined_bar(self, tmp_path, defined, bar):
+        """Turned on the Import tab, with nothing defined again; and Undo,
+        which is for the borders, does not bring the old bed back."""
+        window = self._window(tmp_path, defined)
+        window.btn_edit_splits.setChecked(True)
+        window.add_split(*_split_near(window.borders, *FRONTIER_WEST)[1])
+        window.apply_bar(bar)
+        before, lobes = window.borders, list(window.borders.lobes)
+        window.bed_margin_spin.setValue(45.0)
+        window.bed_spin.setValue(100.0)
+        assert window.borders is before and window.borders.lobes == lobes
+        assert window.borders.too_big()
+        assert self._faces(window, U.TOO_BIG_COLOUR)
+        assert "too big" in window.lbl_pieces.text()
+        assert window.bar is None
+        window.undo_connectors()
+        assert window.borders.splits == []
+        assert window.borders.settings.bed_mm == 100.0
+        window.bed_spin.setValue(256.0)
+        assert window.borders.too_big() == []
+        assert not self._faces(window, U.TOO_BIG_COLOUR)
+
+    def test_a_wider_nozzle_faults_a_thin_neck(self, tmp_path, defined):
+        window = self._window(tmp_path, defined)
+        window.select_connector(0)
+        assert window.pose_selected(window.connector_pose(0)[2], 0.6, "")
+        assert "thin" not in window.borders.faults()
+        window.nozzle_spin.setValue(0.8)
+        assert "thin" in window.borders.faults()
+        window.nozzle_spin.setValue(0.4)
+        assert "thin" not in window.borders.faults()
+
     def test_splitting_it_to_fit_takes_the_red_away(self, tmp_path, defined):
         window = self._window(tmp_path, defined, small_bed=True)
         window.btn_edit_splits.setChecked(True)

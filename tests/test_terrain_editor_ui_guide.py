@@ -38,6 +38,7 @@ class TestGroups:
     @pytest.mark.parametrize("group, members", [
         ("grp_regions", ["btn_add_targets", "btn_add_surrounding",
                          "btn_remove"]),
+        ("grp_printer", ["bed_spin", "bed_margin_spin", "nozzle_spin"]),
         ("grp_simplify", ["coast_spin", "internal_spin"]),
         ("grp_seams", ["min_seg_spin", "min_angle_spin"]),
         ("grp_borders", ["btn_define", "btn_save_borders"]),

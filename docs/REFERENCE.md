@@ -68,8 +68,8 @@ Settings live in two files, merged, local winning:
 - `project_config.local.json` (not tracked) holds what this computer has
   changed. The windows write to it as you turn their controls.
 
-The settings that have no control on screen (bed size, nozzle width, map
-scale and so on) are listed in the
+The settings that have no control on screen (the border bar's height,
+the DEM pitch it is draped at and so on) are listed in the
 [Usage Guide](USAGE_GUIDE.md#7-settings).
 
 **The libraries never read these files themselves.** Each takes its settings

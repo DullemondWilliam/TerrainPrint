@@ -23,9 +23,9 @@ This page separates three kinds of statement:
 
 These match the project's shipped settings. `seam.nozzle_mm` and
 `terrain.spacing_mm` are both 0.4 mm, and the pockets and base are whole
-multiples of 0.2 mm (see below). If you print with a different nozzle, change
-`seam.nozzle_mm` to match before building, as described in
-[Settings](USAGE_GUIDE.md#7-settings).
+multiples of 0.2 mm (see below). If you print with a different nozzle, set
+**Nozzle** under **Printer** on the terrain editor's Import tab to match before
+building.
 
 ---
 

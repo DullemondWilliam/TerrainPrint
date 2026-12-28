@@ -7,6 +7,10 @@ Notable changes to TerrainPrint. The format follows
 
 ### Added
 
+- **Printer settings on the Import tab.** **Bed width**, **Margin** and
+  **Nozzle** could only be changed by editing a settings file. Changing one
+  checks the border pieces and connectors against it straight away, without
+  defining the borders again.
 - **A picture behind the map.** **Import …** under **Background**, on the
   Borders tab, lays a PNG, JPEG, WebP, BMP or TIFF under the map and draws the
   land see-through over it. A world file beside the picture places it exactly;

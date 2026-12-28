@@ -149,6 +149,12 @@ question is what survives the nozzle.  Shared arcs then get
 ``seam.min_angle_deg``), and the report measures what is left against the
 printer limits (``seam.nozzle_mm`` / ``seam.spike_angle_deg``).
 
+*The printer is on the Import tab.*  **Printer** there holds the bed's width,
+the margin kept clear of its edges and the nozzle (``print.bed_mm``,
+``print.bed_margin_mm``, ``seam.nozzle_mm``).  Turned on a defined map they
+re-check its pieces and connectors at once, without defining it again; they
+are this desk's, so neither Undo nor a loaded borders folder changes them.
+
 *The settings are kept.*  Every control on the Borders tab -- the tolerances,
 the seam clean-up, the corridor width, enclave limit and gap bridge, the
 Connectors
@@ -536,6 +542,20 @@ SAVED_BORDER_SETTINGS = (
     ("borders.height_clearance_mm", "lobe_height_clear_spin"),
 )
 
+#: The Import tab's Printer group, kept the same way: the field of
+#: ``BorderSettings`` each control sets, its config key, and the control.
+SAVED_PRINTER_SETTINGS = (
+    ("bed_mm", "print.bed_mm", "bed_spin"),
+    ("bed_margin_mm", "print.bed_margin_mm", "bed_margin_spin"),
+    ("nozzle_mm", "seam.nozzle_mm", "nozzle_spin"),
+)
+
+#: What those controls can hold (mm).  The widest margin still leaves some of
+#: the narrowest bed to print on.
+BED_RANGE_MM = (100.0, 2000.0)
+BED_MARGIN_RANGE_MM = (0.0, 45.0)
+NOZZLE_RANGE_MM = (0.1, 2.0)
+
 #: The Solid group's controls kept the same way.  Only the triangle limit:
 #: what this machine and its slicer can take is a preference of the desk,
 #: where the exaggeration, base and floor are the map's and stay shared.
@@ -886,6 +906,25 @@ class TerrainEditorTester(QMainWindow):
             "never printed and get no connectors.")
         self.btn_remove = self._button("Remove", self.remove_selected_region)
         self.btn_remove.setToolTip("Drop the region selected in the list.")
+        printer = load_border_settings(*settings_files())
+        self.bed_spin = self._spin(
+            *BED_RANGE_MM, printer.bed_mm, 0,
+            "The width of your printer's bed. The bed is taken as square: "
+            "for one that is not, enter its shorter side. A piece of the "
+            "border bar that will not fit is drawn red on the Borders tab.")
+        self.bed_margin_spin = self._spin(
+            *BED_MARGIN_RANGE_MM, printer.bed_margin_mm, 1,
+            "Kept clear along each edge of the bed, for a brim or clips. A "
+            "piece has to fit inside what is left.")
+        self.nozzle_spin = self._mm_spin(
+            printer.nozzle_mm, *NOZZLE_RANGE_MM,
+            "The width of your printer's nozzle. A connector's neck must be "
+            "at least two nozzles wide, or as wide as Width asks for if that "
+            "is less. It does not change Res or the seam clean-up.")
+        for spin in self._printer_spins():
+            # Typing 220 is one change, not a check of beds 2, 22 and 220.
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(self._on_printer)
         self.region_list = QListWidget()
         self.region_list.setMaximumHeight(90)
 
@@ -893,12 +932,18 @@ class TerrainEditorTester(QMainWindow):
         self.grp_regions = self._group(
             "Regions", self.btn_add_targets, self.btn_add_surrounding,
             self.btn_remove)
+        self.grp_printer = self._group(
+            "Printer", "Bed width (mm)", self.bed_spin,
+            "Margin (mm)", self.bed_margin_spin,
+            "Nozzle (mm)", self.nozzle_spin)
         import_page = QWidget()
         import_layout = QVBoxLayout(import_page)
         import_layout.setContentsMargins(4, 4, 4, 4)   # docs/UI_GUIDE.md §1
         import_layout.setSpacing(4)
-        import_layout.addLayout(self._row(self.grp_dem, self.grp_regions))
+        import_layout.addLayout(self._row(self.grp_dem, self.grp_regions,
+                                          self.grp_printer))
         import_layout.addWidget(self.region_list)
+        import_layout.addStretch(1)      # the Borders tab sets the height
 
         # -- stage 2: borders ------------------------------------------------
         defaults = load_border_settings(*settings_files())
@@ -1078,7 +1123,7 @@ class TerrainEditorTester(QMainWindow):
         self.lbl_pieces = QLabel()
         self.lbl_pieces.setToolTip(
             "How many pieces the bar prints in, and how many of them will not "
-            "fit the bed (print.bed_mm less print.bed_margin_mm each side) "
+            "fit the bed (Printer, on the Import tab, less its margin) "
             "at any turn -- diagonally included, as a slicer would place it. "
             "A piece that carries no connector is unconnected: nothing would "
             "hold it to a province, so it is drawn pale and not built.")
@@ -1451,8 +1496,7 @@ class TerrainEditorTester(QMainWindow):
                                           self.build_border_bar, enabled=False)
         self.btn_build_bar.setToolTip(
             "Extrude the corridor (and its connector layer), then split it to "
-            f"the {_cfg('print.bed_mm'):.0f} mm bed (print.bed_mm, "
-            "print.bed_margin_mm).\n\n"
+            "the bed set under Printer on the Import tab.\n\n"
             "With a DEM imported the top is draped over the terrain, read at "
             "the bar's own Res and the Resample / Exag / Base / Floor the "
             "solids use, so it "
@@ -1608,7 +1652,7 @@ class TerrainEditorTester(QMainWindow):
                       self.sel_depth_spin, self.res_spin, self.buf_spin,
                       self.cache_spin, self.exag_spin, self.base_spin,
                       self.floor_spin, self.tri_spin, self.simplify_spin,
-                      *self._background_spins(),
+                      *self._background_spins(), *self._printer_spins(),
                       self.crs_combo.lineEdit()):
             entry.installEventFilter(self)
 
@@ -1688,8 +1732,9 @@ class TerrainEditorTester(QMainWindow):
 
     def _groups(self) -> tuple:
         """Every group of controls, on every tab."""
-        return (self.grp_dem, self.grp_regions, self.grp_simplify,
-                self.grp_seams, self.grp_corridor, self.grp_borders,
+        return (self.grp_dem, self.grp_regions, self.grp_printer,
+                self.grp_simplify, self.grp_seams, self.grp_corridor,
+                self.grp_borders,
                 self.grp_connectors, self.grp_shape, self.grp_fit,
                 self.grp_by_hand, self.grp_selected, self.grp_splits,
                 self.grp_bridges, self.grp_print_groups,
@@ -1945,6 +1990,34 @@ class TerrainEditorTester(QMainWindow):
             text += f" Touching nothing, so no corridor: {', '.join(lonely)}."
         return text + " Set the tolerances and click ‘Define Borders’."
 
+    # -- stage 1: the printer -------------------------------------------------
+    def _printer_spins(self) -> tuple:
+        return tuple(getattr(self, control)
+                     for _, _, control in SAVED_PRINTER_SETTINGS)
+
+    def _printer_values(self) -> dict:
+        return {field: getattr(self, control).value()
+                for field, _, control in SAVED_PRINTER_SETTINGS}
+
+    def _on_printer(self, *_) -> None:
+        """The printer changed: hold the defined borders against the new one.
+        Nothing moves, so there is nothing to define again or to undo."""
+        if self.borders is None:
+            return
+        old = self.borders.settings
+        new = replace(old, **self._printer_values())
+        if new == old:
+            return
+        self.borders.settings = new
+        if (new.bed_mm, new.bed_margin_mm) != (old.bed_mm, old.bed_margin_mm):
+            self._invalidate_bar()        # which of its pieces are red
+        self._update_border_controls()
+        self.border_report.setText(self._borders_text())
+        self.status.setText(f"Border bar on this printer: "
+                            f"{self._pieces_text()}.{self._faults_text()}")
+        if self._showing_borders():
+            self._draw_borders()
+
     # -- stage 2: the picture behind the map ----------------------------------
     def _background_spins(self) -> tuple:
         return (self.land_spin, self.background_size_spin,
@@ -2075,7 +2148,7 @@ class TerrainEditorTester(QMainWindow):
             bridge_gap_ratio=self.bridge_spin.value(),
             connectors=self.chk_connectors.isChecked(),
             lobe_spacing_mm=self.spacing_spin.value(),
-            **self._shape_values())
+            **self._shape_values(), **self._printer_values())
 
     def define(self) -> None:
         """Run the Borders stage off the UI thread."""
@@ -2163,7 +2236,7 @@ class TerrainEditorTester(QMainWindow):
         d = self.borders
         text = (f"{len(d.simplified)} regions: {d.vertices_before:,} → "
                 f"{d.vertices_after:,} vertices. Seams: {d.short_segments} "
-                f"run(s) under {_cfg('seam.nozzle_mm'):.2f} mm, {d.spikes} "
+                f"run(s) under {d.nozzle_mm:.2f} mm, {d.spikes} "
                 f"spike(s) under {_cfg('seam.spike_angle_deg'):.0f}°. "
                 + (f"{d.overlap_mm2:.2f} mm² claimed by two provinces, handed "
                    "back to the one that held it." if d.overlap_mm2 > 1e-4
@@ -3337,7 +3410,9 @@ class TerrainEditorTester(QMainWindow):
     def _restore(self, snapshot, message: str) -> None:
         lobes, settings, splits, removed, groups, bridges = snapshot
         edited = self.borders.lobes_edited
-        self.borders.settings = settings
+        # The printer is not part of the borders' history.
+        self.borders.settings = replace(settings,
+                                        **self._printer_values())
         self.borders.splits = list(splits)
         self.borders.removed = list(removed)
         self.borders.groups = list(groups)
@@ -3837,6 +3912,8 @@ class TerrainEditorTester(QMainWindow):
             floor_m=self.floor_spin.value(),
             max_triangles=self.tri_spin.value(),
             simplify_mm=self.simplify_spin.value(),
+            bed_mm=self.bed_spin.value(),
+            bed_margin_mm=self.bed_margin_spin.value(),
             buffer_mm=self.buf_spin.value(),
             # The cropped raster is in whatever CRS the raster stage produced,
             # which may deliberately be the DEM's own; the guard belongs to the
@@ -4429,12 +4506,14 @@ class TerrainEditorTester(QMainWindow):
             f"{Path(path).name}.")
 
     def _wire_saved_settings(self) -> None:
-        """Write each Borders control back to its key as it is turned.
+        """Write each kept control back to its key as it is turned.
 
         Wired after the controls took their saved values, so building the
         window is not mistaken for somebody choosing them.
         """
-        for key, control in SAVED_BORDER_SETTINGS + SAVED_TERRAIN_SETTINGS:
+        printer = tuple(row[1:] for row in SAVED_PRINTER_SETTINGS)
+        for key, control in (SAVED_BORDER_SETTINGS + SAVED_TERRAIN_SETTINGS
+                             + printer):
             widget = getattr(self, control)
             signal = (widget.toggled if isinstance(widget, QCheckBox)
                       else widget.valueChanged)
