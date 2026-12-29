@@ -22,7 +22,7 @@ from shapely.geometry import LineString
 from lib import LIB_border_plan as BP
 from lib.LIB_border_bar import build_bar, split_at
 from lib.LIB_print_all import print_all
-from test_print_group import (GROUP, RES, SPLIT, SURROUNDING, TARGETS,
+from test_print_group import (GROUP, RES, SPLIT, SURROUNDING, TARGETS,  # noqa: F401
                               TERRAIN, X, Y, S, dem, footprint, to_mm)
 
 #: East coast of East to the Isle, starting and ending on land.
@@ -146,7 +146,7 @@ class TestSaved:
 
 
 class TestProcessAll:
-    def test_the_island_is_held_by_the_group_border(self, base, dem,
+    def test_the_island_is_held_by_the_group_border(self, base, dem,  # noqa: F811
                                                     tmp_path):
         d = replace(base, lobes=list(base.lobes), splits=[SPLIT], removed=[],
                     groups=BP.check_groups([GROUP], base.targets),
