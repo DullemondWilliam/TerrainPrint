@@ -154,6 +154,11 @@ Data/*
 !Data/JSon-Provinces-Orig/
 unused/
 
+# Projects hold a map's outputs and this computer's paths, so the folder is
+# tracked and what goes in it is not. As with Data/, this must be ``Projects/*``.
+Projects/*
+!Projects/README.md
+
 # Claude Code: none of it is tracked. Settings here are paths and tool approvals,
 # and approvals in a public repo would apply to everyone who clones it.
 .claude/

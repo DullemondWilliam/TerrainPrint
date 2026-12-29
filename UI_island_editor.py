@@ -132,7 +132,8 @@ paper.
 glass, so a province held against the monitor is the province that comes off the
 printer. It needs the screen measured first, which ``ScreenRuler.py`` does and
 ``lib.LIB_screen_calibration`` stores — per monitor, since a calibration is a
-statement about one panel.
+statement about one panel. On a monitor never measured, Real Size opens
+``ScreenRuler.py``, and zooms once it closes with a measurement taken.
 
 The document is a single geometry; each operation is a ``geometry -> geometry``
 transform recorded as a snapshot command, and the selection is remapped onto the
@@ -165,7 +166,7 @@ from matplotlib.patches import Rectangle
 from shapely.geometry import MultiPolygon, Point, box
 from shapely.ops import unary_union
 
-from PySide6.QtCore import QEvent, QObject, QThread, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QProcess, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (QApplication, QDoubleSpinBox, QFileDialog,
                                QFrame, QGridLayout, QGroupBox, QHBoxLayout,
@@ -173,6 +174,8 @@ from PySide6.QtWidgets import (QApplication, QDoubleSpinBox, QFileDialog,
                                QProgressBar, QPushButton, QSizePolicy,
                                QSlider, QSpinBox, QVBoxLayout, QWidget)
 
+from lib.LIB_app_icon import set_app_icon
+from lib.LIB_app_log import start_logging
 from lib.LIB_island_bridges import (BridgeParams, apply_bridges,
                                     load_bridge_params,
                                     plan_bridges)
@@ -201,7 +204,8 @@ from lib.LIB_screen_calibration import (MM_PER_INCH, load_config,
                                         px_per_mm)
 
 GEOJSON_FILTER = "GeoJSON (*.geojson *.json);;All files (*)"
-#: Project print CRS (Statistics Canada Lambert, metres). Islands are worked in
+#: The print CRS unless a host sets ``work_crs`` (Statistics Canada Lambert,
+#: metres). Islands are worked in
 #: metres so the km buffer / km² threshold are real ground units, then
 #: reprojected back to the source CRS on save.
 EPSG_METRIC = cfg("crs.working")
@@ -211,6 +215,8 @@ EPSG_METRIC = cfg("crs.working")
 _ROOT = Path(__file__).resolve().parent
 DEFAULT_LOAD_DIR = _ROOT / cfg("paths.provinces_in")
 DEFAULT_SAVE_DIR = _ROOT / cfg("paths.provinces_out")
+#: The tool that measures a monitor, which Real Size opens when it must.
+SCREEN_RULER = _ROOT / "ScreenRuler.py"
 
 ISLAND_COLOUR = "#AED6F1"     # ordinary islands
 SELECT_COLOUR = "#F5B041"     # clicked / selected islands
@@ -444,6 +450,8 @@ GAP_MAX_SELECTION = 50
 # fills the widget: matplotlib widens the view rather than shrinking the axes
 # box. It logs a warning each time it does that, which here is the intended
 # behaviour on every zoom / resize, so drop just that message.
+log = logging.getLogger(__name__)
+
 logging.getLogger("matplotlib.axes._base").addFilter(
     lambda record: "to fulfill fixed data aspect" not in record.getMessage())
 
@@ -482,6 +490,55 @@ _NAV_TIPS = {"Back": "Back to the previous view (this is not Undo)",
 #: way left to drag the map.
 _NAV_KEYS = {"Home": "Home", "Back": "Alt+Left", "Forward": "Alt+Right",
              "Pan": "P", "Zoom": "Z"}
+
+
+class ScreenRulerLauncher(QObject):
+    """
+    ``ScreenRuler.py`` in a process of its own, one at a time.
+
+    It is a Tk program, and Tk cannot share Qt's event loop, so it runs beside
+    the window rather than in it. Whoever opened it is called back when it
+    closes, to look for the measurement it may have saved.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._process = None
+        self._on_closed = None
+        self._on_failed = None
+
+    @property
+    def running(self) -> bool:
+        return self._process is not None
+
+    def open(self, on_closed, on_failed) -> bool:
+        """Start the ruler; False if it is already open."""
+        if self._process is not None:
+            return False
+        self._on_closed, self._on_failed = on_closed, on_failed
+        process = self._process = QProcess(self)
+        process.setWorkingDirectory(str(_ROOT))
+        process.finished.connect(lambda *_: self._finish(self._on_closed))
+        process.errorOccurred.connect(self._on_error)
+        self._launch(process)
+        return True
+
+    def _launch(self, process) -> None:
+        process.start(sys.executable, [str(SCREEN_RULER)])
+
+    def _on_error(self, error) -> None:
+        # Only a failure to start ends it here; ``finished`` reports the rest.
+        if error == QProcess.ProcessError.FailedToStart:
+            message = self._process.errorString() if self._process else ""
+            self._finish(lambda: self._on_failed(message))
+
+    def _finish(self, callback) -> None:
+        if self._process is None:
+            return
+        self._process.deleteLater()
+        self._process = None
+        if callback is not None:
+            callback()
 
 
 class MapToolbar(NavigationToolbar):
@@ -535,6 +592,7 @@ class BridgeWorker(QObject):
             # the islands nobody selected come through untouched.
             geom = apply_bridges(self._everything, plan.bridges)
         except Exception as exc:
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(plan, geom)
@@ -580,6 +638,7 @@ class StressWorker(QObject):
             else:
                 report = stress_points(self._geom, self._params)
         except Exception as exc:
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(report, time.perf_counter() - started)
@@ -629,7 +688,9 @@ class IslandEditor(QMainWindow):
         self.parts: list = []              # the document's polygon parts (islands)
         self.selected: list[int] = []      # indices into ``parts``
         self.source_path: Path | None = None
+        self.save_path: Path | None = None # where Save writes, set by a host window
         self.source_crs = None             # CRS to save back into
+        self.work_crs = EPSG_METRIC        # metres; a host window may change it
         self.source_attrs: dict = {}       # non-geometry fields of the source feature
         self.undo_stack = QUndoStack(self)
         self._grab = None                  # anchor of an in-progress left-drag
@@ -658,6 +719,7 @@ class IslandEditor(QMainWindow):
         #: while the necks are on screen and not a moment longer.
         self._stress_grid = None
         self._stress_again = False         # the document moved mid-measurement
+        self._stress_opened = None         # which opened file that run belongs to
         #: The thin land, and what it was measured on: the document by
         #: reference and the ground radius, which is what the measurement
         #: actually used -- turning the print scale changes the answer exactly
@@ -714,7 +776,9 @@ class IslandEditor(QMainWindow):
         self.btn_real.setToolTip(
             "Zoom so the map is its printed size: a millimetre on screen "
             "becomes a millimetre on paper, at the scale on the left. Needs "
-            "this monitor measured first — run ScreenRuler.py to do that.")
+            "this monitor measured first — on one never measured it opens "
+            "ScreenRuler.py, and zooms once that has measured it.")
+        self.ruler = ScreenRulerLauncher(self)
 
         # -- single live canvas ---------------------------------------------
         # Built before the toolbars because the view tools belong to the canvas
@@ -1644,9 +1708,7 @@ class IslandEditor(QMainWindow):
         """
         screen_px_per_mm, monitor = self._screen_calibration()
         if screen_px_per_mm is None:
-            self._update_status(
-                f"No screen measurement for {monitor.label} — run "
-                "ScreenRuler.py to measure it, then Real Size can work — ")
+            self.measure_screen(monitor)
             return
 
         # A screen millimetre must hold a printed millimetre's worth of ground.
@@ -1666,6 +1728,28 @@ class IslandEditor(QMainWindow):
             f"screen is 1 mm on paper ({self._km_per_mm():g} km of ground), "
             f"measured at {screen_px_per_mm * MM_PER_INCH:.1f} px/in on "
             f"{monitor.label} — ")
+
+    def measure_screen(self, monitor) -> None:
+        """Open ScreenRuler.py for ``monitor``; Real Size follows if it measures."""
+        if not self.ruler.open(self._on_ruler_closed, self._on_ruler_failed):
+            self._update_status("ScreenRuler is already open. Measure the "
+                                "screen there and close it — ")
+            return
+        self._update_status(
+            f"No screen measurement for {monitor.label}, so ScreenRuler is "
+            "open. Measure the screen and close it, and Real Size follows — ")
+
+    def _on_ruler_closed(self) -> None:
+        screen_px_per_mm, monitor = self._screen_calibration()
+        if screen_px_per_mm is None:
+            self._update_status(
+                f"Still no screen measurement for {monitor.label}. Measure it "
+                "with ScreenRuler on this monitor — ")
+            return
+        self.zoom_to_real_size()
+
+    def _on_ruler_failed(self, message: str) -> None:
+        self._update_status(f"ScreenRuler would not start: {message} — ")
 
     def _on_draw(self, _event) -> None:
         """
@@ -2034,6 +2118,7 @@ class IslandEditor(QMainWindow):
             result = (erase_stroke(self.doc, points, width_km) if erasing
                       else draw_bridge(self.doc, points, width_km))
         except Exception as exc:
+            log.exception("Erase failed" if erasing else "Draw failed")
             QMessageBox.critical(self, "Erase failed" if erasing else "Draw failed",
                                  str(exc))
             self._redraw(preserve_view=True)
@@ -2191,6 +2276,7 @@ class IslandEditor(QMainWindow):
         try:
             merged = merge_islands(chosen, self._to_km(buffer_mm))
         except Exception as exc:
+            log.exception("Merge failed")
             QMessageBox.critical(self, "Merge failed", str(exc))
             return
         new_doc = _as_multi(unary_union([merged, *others]) if others else merged)
@@ -2367,6 +2453,7 @@ class IslandEditor(QMainWindow):
         try:
             kept = printable(self.doc, params)
         except Exception as exc:
+            log.exception("Amputate failed")
             QMessageBox.critical(self, "Amputate failed", str(exc))
             return
         finally:
@@ -2429,6 +2516,7 @@ class IslandEditor(QMainWindow):
         try:
             stripped = remove_lakes(self.doc)
         except Exception as exc:
+            log.exception("Remove lakes failed")
             QMessageBox.critical(self, "Remove lakes failed", str(exc))
             return
         self._apply("Remove lakes", _as_multi(stripped),
@@ -2465,6 +2553,7 @@ class IslandEditor(QMainWindow):
             self._scores = score_shapes(self.original_doc, self.doc,
                                         self._score_params())
         except Exception as exc:
+            log.exception("Scores failed")
             QMessageBox.critical(self, "Scores failed", str(exc))
             return
         finally:
@@ -2735,6 +2824,7 @@ class IslandEditor(QMainWindow):
             self._stress_again = True
             return
         reused = self._stress_grid is not None
+        self._stress_opened = self.original_doc
         self._stress_thread = QThread(self)
         self._stress_worker = StressWorker(self.doc, self._stress_params(),
                                            grid=self._stress_grid)
@@ -2773,7 +2863,9 @@ class IslandEditor(QMainWindow):
 
     def _on_stress_done(self, report, seconds: float) -> None:
         self._end_stress()
-        self._stress_grid = report.grid
+        # A run that outlived its province left a raster of the wrong land.
+        same_file = self._stress_opened is self.original_doc
+        self._stress_grid = report.grid if same_file else None
         if not self.btn_stress.isChecked():
             # Switched off while it ran: drop the answer, and the raster with it.
             self._stress = self._stress_grid = None
@@ -3014,28 +3106,81 @@ class IslandEditor(QMainWindow):
         self._measure_stress()
 
     # -- load / save --------------------------------------------------------
+    @property
+    def dirty(self) -> bool:
+        """Whether the document holds edits no file has."""
+        return not self.undo_stack.isClean()
+
+    @property
+    def planning(self) -> bool:
+        """Whether a bridge plan is in flight, which would land on the document."""
+        return self._bridge_thread is not None
+
+    def pin_save_path(self, path) -> None:
+        """
+        Hand the choice of file to a host window: Save writes ``path``, no dialog.
+
+        Import goes with it. A file opened by hand would then be saved over
+        the province the host named, so the button, and its key, are hidden.
+        """
+        self.save_path = Path(path)
+        self.btn_import.hide()
+        self.btn_save.setText("Save")
+        self.btn_save.setToolTip("Write this province to the project folder.")
+        self._hint(self.btn_save, self.btn_save.shortcut())
+
     def import_geojson(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Import province GeoJSON", _dir_or_cwd(DEFAULT_LOAD_DIR),
             GEOJSON_FILTER)
-        if not path:
-            return
+        if path and self.settle_edits():
+            self.open_path(path)
+
+    def settle_edits(self) -> bool:
+        """Ask about unsaved edits; False if they should stay on screen.
+
+        Discarding leaves the document alone: opening the next file replaces
+        it, and a file that will not open then costs nothing.
+        """
+        if not self.dirty:
+            return True
+        answer = self._ask_unsaved()
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_geojson()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def _ask_unsaved(self):
+        name = self.source_path.stem if self.source_path else "this province"
+        return QMessageBox.question(
+            self, "Unsaved edits", f"Save your edits to {name}?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel)
+
+    def open_path(self, path, baseline=None) -> bool:
+        """
+        Load the province at ``path``, and say whether it loaded.
+
+        ``baseline`` is the file the scores and the ghost measure against, when
+        that is not the one being opened: a cleaned province reopened in a
+        project is still judged against its raw source, not against itself.
+        """
         try:
             gdf = gpd.read_file(path)
         except Exception as exc:
+            log.exception("Import failed")
             QMessageBox.critical(self, "Import failed", str(exc))
-            return
+            return False
         if gdf.empty:
             QMessageBox.warning(self, "Nothing to show",
                                 "No features in that file.")
-            return
+            return False
 
         self.source_crs = gdf.crs
         geom_col = gdf.geometry.name
         self.source_attrs = (gdf.drop(columns=[geom_col]).iloc[0].to_dict()
                              if len(gdf) else {})
 
-        work = gdf.to_crs(EPSG_METRIC) if gdf.crs is not None else gdf
+        work = gdf.to_crs(self.work_crs) if gdf.crs is not None else gdf
         if gdf.crs is None:
             QMessageBox.warning(
                 self, "No CRS on input",
@@ -3046,7 +3191,7 @@ class IslandEditor(QMainWindow):
         if doc is None:
             QMessageBox.warning(self, "Nothing to show",
                                 "No polygon geometry in that file.")
-            return
+            return False
 
         self.source_path = Path(path)
         self.undo_stack.clear()
@@ -3056,8 +3201,8 @@ class IslandEditor(QMainWindow):
         # The baseline every score is measured against, and the only place it
         # is ever set: undo walks the document back through this value, and
         # saving does not move it, so "what have I given up?" stays a question
-        # about the file that was opened.
-        self.original_doc = doc
+        # about the file that was opened (or the one named as its baseline).
+        self.original_doc = self._read_baseline(baseline, doc)
         self._scores = self._scores_doc = self._scores_scale = None
         # Frame the whole province on load (subsequent redraws preserve the view).
         self._set_state(doc, [], preserve_view=False)
@@ -3067,31 +3212,54 @@ class IslandEditor(QMainWindow):
             f"Loaded {self.source_path.name}: "
             f"{landmass_count(self.doc)} landmass(es). "
             "Click islands to select; edit; undo/redo as needed.")
+        return True
 
-    def save_geojson(self) -> None:
+    def _read_baseline(self, path, doc):
+        """The shape at ``path`` in working metres, or ``doc`` if there is none."""
+        if path is None:
+            return doc
+        try:
+            gdf = gpd.read_file(path)
+            work = gdf.to_crs(self.work_crs) if gdf.crs is not None else gdf
+            baseline = _as_multi(unary_union(list(work.geometry)))
+        except Exception as exc:
+            log.exception("No baseline")
+            QMessageBox.warning(self, "No baseline",
+                                f"{exc}\n\nMeasuring against the opened file.")
+            return doc
+        return doc if baseline is None else baseline
+
+    def save_geojson(self) -> bool:
+        """Save, asking where if no host has said, and say whether it was."""
         if self.doc is None:
-            return
+            return False
+        if self.save_path is not None:
+            return self.save_to(self.save_path)
         DEFAULT_SAVE_DIR.mkdir(parents=True, exist_ok=True)
         stem = self.source_path.stem if self.source_path else "province"
         default = str(DEFAULT_SAVE_DIR / f"{stem}.geojson")
         path, _ = QFileDialog.getSaveFileName(
             self, "Save province GeoJSON", default, GEOJSON_FILTER)
-        if not path:
-            return
+        return bool(path) and self.save_to(path)
+
+    def save_to(self, path) -> bool:
+        """Write the province to ``path``, and say whether it was written."""
         row = dict(self.source_attrs)
         row["geometry"] = self.doc
         out = gpd.GeoDataFrame(
             [row], geometry="geometry",
-            crs=(EPSG_METRIC if self.source_crs is not None else None))
+            crs=(self.work_crs if self.source_crs is not None else None))
         if self.source_crs is not None:
             out = out.to_crs(self.source_crs)
         try:
             out.to_file(path, driver="GeoJSON")
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
-            return
+            return False
         self.undo_stack.setClean()
         self.status.setText(f"Saved {len(self.parts)} island(s) to {Path(path).name}.")
+        return True
 
     # -- status / title -----------------------------------------------------
     def _on_threshold(self, *_) -> None:
@@ -3232,7 +3400,13 @@ class IslandEditor(QMainWindow):
         destroys the thread under the code in it -- a crash on the way out
         rather than a cancellation.  Waiting costs at worst the rest of a run,
         and a stress run is now in flight after every edit.
+
+        Unsaved edits are asked about first, unless a host window named the
+        file: it asks for itself before it closes this one.
         """
+        if self.save_path is None and not self.settle_edits():
+            event.ignore()
+            return
         self._end_stress()
         self._end_planning()
         # A box turned in the last half second has not been written yet, and
@@ -3248,7 +3422,9 @@ class IslandEditor(QMainWindow):
 
 
 def main() -> int:
+    start_logging("island_editor")
     app = QApplication(sys.argv)
+    set_app_icon(app)
     window = IslandEditor()
     window.show()
     return app.exec()

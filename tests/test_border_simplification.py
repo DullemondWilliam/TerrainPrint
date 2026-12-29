@@ -9,6 +9,7 @@ Run with:  python -m pytest test_border_simplification.py -v
 import unittest
 import numpy as np
 import geopandas as gpd
+import pytest
 from shapely.geometry import box
 
 from lib.LIB_border_simplification import (
@@ -18,8 +19,9 @@ from lib.LIB_border_simplification import (
     _reconstruct_ring,
     _condition_arc,
     topo_simplify_two_tolerances,
+    weld_edges,
 )
-from shapely.geometry import Polygon
+from shapely.geometry import MultiPolygon, Polygon
 
 
 # ---------------------------------------------------------------------------
@@ -340,3 +342,47 @@ class TestSeamCleanup(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+# ---------------------------------------------------------------------------
+# weld_edges
+# ---------------------------------------------------------------------------
+class TestWeldEdges:
+    """Two files of the same border rarely agree to the last digit."""
+    W = Polygon([(0, 0), (1000, 0), (1000, 400), (1000, 1000), (0, 1000)])
+
+    @staticmethod
+    def shared(a, b):
+        return a.boundary.intersection(b.boundary).length
+
+    def test_edges_a_hair_apart_become_one(self):
+        east = Polygon([(1000 + 6e-6, -3e-6), (2000, 0), (2000, 1000),
+                        (1000 - 4e-6, 1000), (1000 + 5e-6, 400)])
+        assert self.shared(self.W, east) < 1
+        a, b = weld_edges([self.W, east])
+        assert self.shared(a, b) == 1000
+        assert a is self.W and b.is_valid
+
+    def test_a_vertex_only_one_side_has_is_added_to_the_other(self):
+        east = Polygon([(1000, 0), (2000, 0), (2000, 1000), (1000, 1000),
+                        (1000.5, 700), (1000.4, 200)])
+        a, b = weld_edges([self.W, east])
+        assert self.shared(a, b) == pytest.approx(1000, abs=0.01)
+        assert (1000.5, 700) in a.exterior.coords
+        assert (1000, 400) in b.exterior.coords
+
+    def test_holes_and_islands_are_welded_too(self):
+        ring = [(300, 300), (600, 300), (600, 600), (300, 600)]
+        outer = Polygon(self.W.exterior.coords, [ring])
+        inner = Polygon([(x + 2e-6, y - 2e-6) for x, y in ring])
+        far = MultiPolygon([inner, Polygon([(5000, 0), (5100, 0), (5100, 90)])])
+        a, b = weld_edges([outer, far])
+        assert self.shared(a, b) == 1200 and len(b.geoms) == 2
+
+    def test_a_real_gap_is_left_alone(self):
+        east = Polygon([(1005, 0), (2000, 0), (2000, 1000), (1005, 1000)])
+        a, b = weld_edges([self.W, east])
+        assert a is self.W and b is east
+
+    def test_one_region_alone(self):
+        assert weld_edges([self.W]) == [self.W]

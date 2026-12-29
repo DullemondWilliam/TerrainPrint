@@ -129,6 +129,13 @@ class TestMergeIslands(unittest.TestCase):
         # instead the C-shape's area is preserved (islands stay separate here).
         self.assertAlmostEqual(result.area, c.area + far.area, delta=1.0)
 
+    def test_an_island_repaired_to_land_and_a_line_keeps_its_land(self):
+        # make_valid returns a MultiPolygon beside a stray line for this ring.
+        spiked = Polygon([(0, 0), (4, 4), (4, 0), (0, 4), (0, 0), (-3, 0), (0, 0)])
+        far = box(50000, 0, 51000, 1000)
+        result = merge_islands([spiked, far], buffer_km=0.0001)
+        self.assertAlmostEqual(result.area, 8.0 + far.area)
+
     def test_result_is_valid(self):
         a = box(0, 0, 1 * self.KM, 1 * self.KM)
         b = box(1.4 * self.KM, 0, 2.4 * self.KM, 1 * self.KM)

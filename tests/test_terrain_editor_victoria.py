@@ -21,6 +21,7 @@ Run with:  ./.venv/Scripts/python.exe -m pytest tests/test_terrain_editor_victor
 
 from pathlib import Path
 
+import copy
 import pytest
 import shapely
 from shapely.geometry import box
@@ -152,7 +153,8 @@ def _crossing(definition) -> list:
 @pytest.fixture(scope="module")
 def kept_apart(regions):
     """Defined with enclaves kept apart (see TestVictoriaIslandConnectors)."""
-    return BP.define_borders(regions, {}, BP.BorderSettings(enclave_mm2=0.0))
+    return BP.define_borders(regions, {}, BP.BorderSettings(enclave_mm2=0.0,
+                                                            gap_fill_mm=0.0))
 
 
 class TestVictoriaIslandConnectors:
@@ -170,7 +172,7 @@ class TestVictoriaIslandConnectors:
     Run with enclaves kept apart (``enclave_mm2=0``): merged into the bar,
     the two crumbs at the bend reshape the corridor there, Define spaces its
     connectors differently, and the corner case these tests are about is
-    never generated at all.
+    never generated at all.  Nor are gaps filled, for the same reason.
     """
 
     def _corner_connector(self, kept_apart):
@@ -207,13 +209,25 @@ class TestVictoriaIslandConnectors:
         assert lobe.distance(shapely.Point(TURN)) < 4 * kept_apart.settings.mpm
         assert lobe.difference(kept_apart.border).intersects(
             kept_apart.targets["NWT"])
-        assert kept_apart.drop_reasons.get("crosses_line") == 1
+        p = kept_apart.settings.connector_params()
+        refused = CR._sorted_lobes([lobe], kept_apart, p)[1]
+        assert refused == [(lobe, "crosses_line")]
+
+    def test_room_is_found_for_it_beside_the_corner(self, kept_apart):
+        corner = self._corner_connector(kept_apart)
+        assert not any(lobe.equals_exact(corner, 1e-3)
+                       for lobe in kept_apart.lobes)
+        half = kept_apart.settings.lobe_spacing_mm * kept_apart.settings.mpm / 2
+        assert min(map(corner.distance, kept_apart.lobes)) < half
+        assert "crosses_line" not in kept_apart.drop_reasons
 
     def test_put_there_by_hand_it_is_allowed(self, kept_apart):
         """The graze is the same one a turned connector makes by design."""
         x, y, angle, scale = BC.lobe_pose(self._corner_connector(kept_apart),
                                          kept_apart.border,
                                          kept_apart.settings.connector_params())
-        lobe, why = CR.place_connector(kept_apart, x, y, angle_deg=angle,
+        alone = copy.copy(kept_apart)
+        alone.lobes = []        # Define has one beside it, slid clear
+        lobe, why = CR.place_connector(alone, x, y, angle_deg=angle,
                                       scale=scale, allow_faults=True)
         assert lobe is not None and why == ""

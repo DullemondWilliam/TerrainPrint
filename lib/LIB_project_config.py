@@ -86,6 +86,15 @@ DEFAULTS = {
         # The DEM pitch the bar's draped top is read at (ground m/px), its
         # own whatever each province was cropped at; 0 is the DEM's native.
         "border_res_m": 1000.0,
+        # A project saved in Bambu Studio, whose printer, process and
+        # filament settings a print group's 3MF borrows: Bambu Studio keeps
+        # each part on its own filament only in a file it takes for its own,
+        # and will not open one without a whole set of its settings. Empty:
+        # the group loads with every part on one filament.
+        "bambu_project": "",
+        # Whether Process All also writes the whole map as one Bambu Studio
+        # project, a plate per province. It needs bambu_project.
+        "single_3mf": False,
     },
     "terrain": {
         # Vertical exaggeration. At 1:8,000,000 one print-mm is 8 km, so true
@@ -182,6 +191,10 @@ DEFAULTS = {
         # up to this share of the corridor width are bridged, so the bar
         # starts at the province's edge; wider ones -- open sea -- are not.
         "bridge_gap_ratio": 0.5,
+        # Water inside the border bar or along its edge narrower than this
+        # (print-mm) is filled, so a bar that meets a broken coast is solid
+        # rather than lace too thin to print.  0 fills none.
+        "gap_fill_mm": 1.6,
         # Gap between dovetail keys along the corridor.
         "lobe_spacing_mm": 14.0,
         # Whether the corridor carries dovetail connectors at all.

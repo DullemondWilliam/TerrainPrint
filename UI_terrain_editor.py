@@ -62,7 +62,13 @@ Workflow (stage 3)
                             (or at Res), and ``border_<province>_01.stl``
                             onward, draped over the DEM (``LIB_print_all``).  Asks before
                             writing over files; a province that fails is
-                            reported and the rest go on.
+                            reported and the rest go on.  Each print group
+                            is written as ``group_<name>.3mf`` instead of
+                            its members' STLs; **Bambu Settings …**, under
+                            Print groups, picks the Bambu Studio project
+                            its printer and filaments are borrowed from.
+                            **Open Output Folder** shows the files, from this
+                            run or an earlier one.
 
 The whole run is here: national DEM in, printable province solid out, without
 leaving the window or touching QGIS.
@@ -76,7 +82,10 @@ Shift+Del removes a region; D defines the borders, E edits connectors, R
 resets and Del deletes the selected one; C reproject-and-crops, S builds the
 STL and B the border bar; Ctrl+S, Ctrl+Shift+S, Ctrl+B and Ctrl+Shift+B save
 the STL, the GeoTIFF, the borders and the border pieces, Ctrl+L loads
-saved borders back, and Ctrl+E processes everything.  Home, Alt+Left /
+saved borders back, Ctrl+E processes everything and Ctrl+Shift+O opens the
+folder it wrote to; G groups provinces
+for printing, U ungroups them, and Ctrl+Shift+E picks the Bambu Studio
+project a group borrows its settings from.  Home, Alt+Left /
 Alt+Right, P and Z work the map's view, and the arrow keys pan it (Shift for
 a long stride, Ctrl for a nudge).  Left-drag pans the map too, and the wheel
 zooms it.
@@ -143,6 +152,12 @@ question is what survives the nozzle.  Shared arcs then get
 ``seam.min_angle_deg``), and the report measures what is left against the
 printer limits (``seam.nozzle_mm`` / ``seam.spike_angle_deg``).
 
+*The printer is on the Import tab.*  **Printer** there holds the bed's width,
+the margin kept clear of its edges and the nozzle (``print.bed_mm``,
+``print.bed_margin_mm``, ``seam.nozzle_mm``).  Turned on a defined map they
+re-check its pieces and connectors at once, without defining it again; they
+are this desk's, so neither Undo nor a loaded borders folder changes them.
+
 *The settings are kept.*  Every control on the Borders tab -- the tolerances,
 the seam clean-up, the corridor width, enclave limit and gap bridge, the
 Connectors
@@ -177,6 +192,12 @@ the carving cut off, under **Enclaves** (``borders.enclave_mm2``, 5 mm²), is
 added to the border bar instead of printed loose; an island that was an
 island before carving is never touched.  Specks of hole the carving leaves in
 the bar with no province in them are filled.
+
+*No lace.*  The corridor is carved out of land, so where a border meets a
+broken coast every inlet is a hole or a notch in the bar -- the north end of
+the NWT / Nunavut border was strands under 0.8 mm.  Water in the bar or along
+its edge narrower than **Fill gaps** (``borders.gap_fill_mm``, 1.6 mm) is
+filled; no land is taken from a province.
 
 *A connector belongs to one province.*  A lobe whose far end lands in two
 targets (near a triple junction) has no single pocket to key into, so it is
@@ -248,7 +269,9 @@ a solid, both are the height of the ground there.  It never drops below
 top is flat at that thickness.  Changing any of those settings stales a draped
 bar.
 
-*The bar is cut where you plan it, never for you.*  **Edit Splits** (X) on
+*The bar is cut where you plan it.*  **Auto Split** (Shift+X) adds the fewest
+splits that bring every piece down to the bed (``LIB_auto_split``), and one more
+where that saves a whole plate, as one Undo step, keeping those already there.  **Edit Splits** (X) on
 the Borders tab puts a split straight across the corridor where you click;
 click one to select it, and **Remove** (Backspace) takes it away.  Each is one
 Undo step, saved and loaded with the borders (``splits.geojson``), and Define
@@ -260,6 +283,37 @@ included, as a slicer would place it -- is filled red on the map and
 counted, and still built -- the map draws the bar slate, and a piece too big
 red, and so does the 3D view.  Splits may sit close together (one on each arm of
 a junction), but not so close the piece between is too small to build.
+
+*Small provinces print together.*  **Group …** (G) under Print groups makes
+provinces one multi-colour model (``LIB_border_plan.PrintGroup``): every
+piece of the bar that runs only along its members -- and regions not
+printed -- is fused in with them, drawn teal over the pale teal members, with
+no connectors and no pockets for them; Process All writes the group as
+``group_<name>.3mf``, each member on its own filament and the fused bar on
+the next (``LIB_print_group``). Where the group meets a province outside it
+the bar stays loose, with dovetails, so split it there: a loose piece that
+still holds a seam between two members is edged orange until a split parts
+the two. **Ungroup** (U) dissolves the group selected. Both are Undo steps,
+saved with the borders (``print_groups.json``).
+
+*An island is bridged by hand.*  **Draw Bridge** (W) under Bridges lays a
+strip of bar across the water: click points from one coast to the other and
+double-click the last one (or click it again, or press Enter) to finish; Esc
+lets it go.  The strip is the
+corridor's width, cut back to the coasts (``LIB_border_plan.bridge_shape``),
+and joins the bar as any other stretch of it: it can be split, and in a print
+group it is fused in (how PEI prints with New Brunswick and Nova Scotia).
+Outside a group nothing holds it -- a connector's pocket at an end that
+narrow runs past the coast -- so it is drawn pale and not built.  Click a bridge to select it, and **Remove** (Shift+W) takes it
+away.  Each is one Undo step, saved with the borders (``bridges.geojson``),
+and kept when the borders are defined again.
+
+*A picture can lie behind the map.*  **Import …** (I) under Background puts a
+picture under the Borders map and draws the land see-through over it
+(**Land %**), so a plan of the splits can be followed.  A world file beside
+the picture places it (``LIB_background``); any other is fitted round the
+provinces and moved with **Size**, **Right** and **Up**.  It changes nothing
+that is built.  In a project it is kept in ``background.json``.
 
 *Pockets need the print CRS.*  Lobes are generated in EPSG:3347 and the solid's
 ``origin_m`` is in whatever CRS the raster stage produced, so pocketing a solid
@@ -285,46 +339,61 @@ from matplotlib.figure import Figure
 from matplotlib.collections import PolyCollection
 from matplotlib.patches import PathPatch
 from matplotlib.path import Path as MplPath
+from matplotlib.transforms import Bbox
 from rasterio.crs import CRS
 from rasterio.enums import Resampling
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 from vispy import scene
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox,
-                               QDoubleSpinBox, QFileDialog, QFrame, QGroupBox,
-                               QHBoxLayout, QLabel, QListWidget, QMainWindow,
-                               QMessageBox, QProgressBar, QPushButton,
-                               QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
+                               QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+                               QFrame, QGroupBox, QHBoxLayout, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem,
+                               QMainWindow, QMessageBox, QProgressBar,
+                               QPushButton, QSizePolicy, QSpinBox, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 # The Borders stage, the connector rules, the bar and the raster planning are
 # libraries; this file is the window over them.
+from lib.LIB_app_icon import set_app_icon
+from lib.LIB_app_log import start_logging
+from lib.LIB_auto_split import auto_split
+from lib.LIB_background import (DEFAULT_LAND, Background, BackgroundError,
+                                load_background, place_picture, read_picture,
+                                save_background)
 from lib.LIB_border_bar import (BarResult, bar_vertex_colours, build_bar,
                                 build_draped_bar, split_at)
+from lib.LIB_border_carry import redefine_borders
 from lib.LIB_border_connectors import _polys, lobe_at
-from lib.LIB_border_plan import (EPSG_WORKING, SHAPE_FIELDS,
-                                 BorderDefinition, BorderSettings,
-                                 _vertex_count, define_borders,
+from lib.LIB_border_plan import (EPSG_WORKING, SHAPE_FIELDS, Bridge,
+                                 BorderDefinition, BorderSettings, PrintGroup,
+                                 _vertex_count, bridge_shape, check_groups,
+                                 define_borders,
                                  load_border_settings, load_region,
                                  read_borders, write_borders)
 from lib.LIB_connector_rules import (FAULT_COUNTS, STANDING_FAULTS,
                                      angle_toward, connector_pose, handle_at,
                                      place_connector, reshape_connectors)
-from lib.LIB_print_all import build_terrain, outputs, prepare_dem, print_all
+from lib.LIB_print_plates import reserved_area
+from lib.LIB_print_all import (PREVIOUS_DIR, build_terrain, outputs, prepare_dem,
+                               print_all)
 from lib.LIB_raster_plan import (finest_res, needs_resample, needs_warp,
                                  output_grid, plan_run, reduction)
 from lib.LIB_raster_reproject import ReprojectParams
 from lib.LIB_terrain_stl import TerrainParams, load_terrain_params
+from lib.LIB_threemf import read_project_settings
 from lib.LIB_project_config import get as _cfg
 from lib.LIB_project_config import load_files, settings_files, update_local
 from lib.LIB_project_config import shipped as _shipped
 
 GEOJSON_FILTER = "GeoJSON (*.geojson *.json);;All files (*)"
 GEOTIFF_FILTER = "GeoTIFF (*.tif *.tiff);;All files (*)"
+PICTURE_FILTER = ("Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff);;"
+                  "All files (*)")
 STL_FILTER = "STL (*.stl);;All files (*)"
 
 EDGE_COLOUR = "#1B4F72"     # dark blue outline
@@ -377,6 +446,12 @@ REFUSED_COLOUR = "#C0392B"    # red — where it cannot
 INVALID_COLOUR = REFUSED_COLOUR   # a connector that breaks a rule, until fixed
 PICKED_COLOUR = "#7D3C98"     # purple — the selected connector and its handle
 SPLIT_COLOUR = "#17202A"      # near-black — a planned split across the bar
+#: A print group on the map: its members, and the bar pieces fused into it.
+GROUP_LAND_COLOUR = "#A3E4D7"  # pale teal — a province in a print group
+GROUP_COLOUR = "#117A65"       # dark teal — a piece of bar fused into one
+STRADDLE_COLOUR = "#D35400"    # burnt orange — a members' seam left loose
+GROUP_BAR_COLOUR = (0.07, 0.48, 0.40, 1.0)   # fused pieces, in the 3D panel
+BAMBU_FILTER = "Bambu Studio project (*.3mf);;All files (*)"
 #: How near, in screen pixels, a click must be to a connector to pick it.
 PICK_PX = 8
 #: "Leave the selection as it is", where None would mean "select nothing".
@@ -430,6 +505,8 @@ class MapToolbar(NavigationToolbar):
 # The map keeps ``aspect="equal", adjustable="datalim"`` so it always fills the
 # canvas; matplotlib logs a warning each time it widens the view to do that,
 # which here is the intended behaviour on every zoom and resize.
+log = logging.getLogger(__name__)
+
 logging.getLogger("matplotlib.axes._base").addFilter(
     lambda record: "to fulfill fixed data aspect" not in record.getMessage())
 
@@ -469,6 +546,7 @@ SAVED_BORDER_SETTINGS = (
     ("borders.width_mm", "width_spin"),
     ("borders.enclave_mm2", "enclave_spin"),
     ("borders.bridge_gap_ratio", "bridge_spin"),
+    ("borders.gap_fill_mm", "gap_fill_spin"),
     ("borders.connectors", "chk_connectors"),
     ("borders.lobe_spacing_mm", "spacing_spin"),
     ("print.dovetail_mm", "lobe_height_spin"),
@@ -479,12 +557,27 @@ SAVED_BORDER_SETTINGS = (
     ("borders.height_clearance_mm", "lobe_height_clear_spin"),
 )
 
-#: The Solid group's controls kept the same way.  Only the triangle limit:
+#: The Import tab's Printer group, kept the same way: the field of
+#: ``BorderSettings`` each control sets, its config key, and the control.
+SAVED_PRINTER_SETTINGS = (
+    ("bed_mm", "print.bed_mm", "bed_spin"),
+    ("bed_margin_mm", "print.bed_margin_mm", "bed_margin_spin"),
+    ("nozzle_mm", "seam.nozzle_mm", "nozzle_spin"),
+)
+
+#: What those controls can hold (mm).  The widest margin still leaves some of
+#: the narrowest bed to print on.
+BED_RANGE_MM = (100.0, 2000.0)
+BED_MARGIN_RANGE_MM = (0.0, 45.0)
+NOZZLE_RANGE_MM = (0.1, 2.0)
+
+#: The STL tab's controls kept the same way.  Of the Solid group only the limits:
 #: what this machine and its slicer can take is a preference of the desk,
 #: where the exaggeration, base and floor are the map's and stay shared.
 SAVED_TERRAIN_SETTINGS = (
     ("terrain.max_triangles", "tri_spin"),
     ("terrain.simplify_mm", "simplify_spin"),
+    ("print.single_3mf", "chk_single"),
 )
 
 #: The triangle limit's range and step: a few thousand is a test fixture,
@@ -495,6 +588,10 @@ MAX_TRIANGLES_STEP = 250_000
 #: How long after the last turn of a box the settings are written, in ms: one
 #: write for a held arrow key rather than one per step.
 SETTINGS_WRITE_MS = 500
+#: The same, before ``output_changed`` is told.
+OUTPUT_CHECK_MS = 200
+#: What the readout of the STLs already built is sized for.
+OUTPUT_WIDEST = "⚠ Out of date — built 28 Sep 2026 13:07 and some more"
 
 
 
@@ -554,6 +651,12 @@ SETTINGS_WRITE_MS = 500
 
 
 
+
+
+def _config(work_crs) -> dict:
+    """This desk's settings, with the projection the map is worked in."""
+    config = load_files(*settings_files())
+    return {**config, "crs": {**config["crs"], "working": str(work_crs)}}
 
 
 class RunWorker(QObject):
@@ -580,6 +683,7 @@ class RunWorker(QObject):
                                  self._warp, self._clip, self._warp_path,
                                  self._out_path, keep_array=True)
         except Exception as exc:      # any raster/geometry failure reaches the UI
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(result)
@@ -592,7 +696,7 @@ class MeshWorker(QObject):
     failed = Signal(str)
 
     def __init__(self, raster, boundary, out_path, params, lobes=None,
-                 connector=None):
+                 connector=None, work_crs=EPSG_WORKING):
         super().__init__()
         self._raster = raster
         self._boundary = boundary
@@ -600,14 +704,16 @@ class MeshWorker(QObject):
         self._params = params
         self._lobes = lobes
         self._connector = connector
+        self._work_crs = work_crs
 
     def run(self) -> None:
         try:
             result = build_terrain(self._raster, self._boundary,
                                    self._out_path, self._params, self._lobes,
-                                   self._connector,
-                                   load_files(*settings_files()))
+                                   self._connector, _config(self._work_crs),
+                                   self._work_crs)
         except Exception as exc:      # any raster/geometry/mesh failure
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(result)
@@ -635,6 +741,7 @@ class PrintAllWorker(QObject):
                                progress=self.progress.emit,
                                cancelled=lambda: self._stop)
         except Exception as exc:      # what no single province could report
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(report)
@@ -655,18 +762,77 @@ class CallWorker(QObject):
         try:
             result = self._fn(*self._args)
         except Exception as exc:      # any geometry/mesh failure reaches the UI
+            log.exception("%s failed", type(self).__name__)
             self.failed.emit(str(exc))
             return
         self.done.emit(result)
 
 
+class GroupDialog(QDialog):
+    """Name a print group and tick the provinces in it."""
+
+    def __init__(self, parent, provinces, name: str):
+        super().__init__(parent)
+        self.setWindowTitle("Group for Printing")
+        self.name_edit = QLineEdit(name)
+        self.name_edit.setToolTip(
+            "What the group is called: Process All writes it as "
+            "group_<name>.3mf.")
+        self.province_list = QListWidget()
+        self.province_list.setToolTip(
+            "Tick the provinces printed together. Each is a part on its own "
+            "filament, in this order; the bar fused in with them is on the "
+            "next.")
+        for province in provinces:
+            item = QListWidgetItem(province)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.province_list.addItem(item)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Name"))
+        layout.addWidget(self.name_edit)
+        layout.addWidget(QLabel("Provinces, two or more"))
+        layout.addWidget(self.province_list)
+        layout.addWidget(buttons)
+
+    def name(self) -> str:
+        return self.name_edit.text().strip()
+
+    def members(self) -> list:
+        items = (self.province_list.item(i)
+                 for i in range(self.province_list.count()))
+        return [item.text() for item in items
+                if item.checkState() == Qt.CheckState.Checked]
+
+    def tick(self, *names) -> None:
+        """Tick ``names`` -- what a click on each would do."""
+        for i in range(self.province_list.count()):
+            item = self.province_list.item(i)
+            if item.text() in names:
+                item.setCheckState(Qt.CheckState.Checked)
+
+
 class TerrainEditorTester(QMainWindow):
 
-    def __init__(self):
+    #: Process All has finished; a ``PrintAllReport``, for a host to note.
+    printed = Signal(object)
+    #: What a build would read, or the folder it writes to, may have changed.
+    #: Held back a moment, so a burst of changes is told once.
+    output_changed = Signal()
+    #: The borders, or whether a worker is running, may have changed.
+    state_changed = Signal()
+
+    def __init__(self, work_crs=EPSG_WORKING):
+        """``work_crs`` is the metre CRS the map is worked and printed in."""
         super().__init__()
         self.resize(1250, 720)
 
         # -- state ----------------------------------------------------------
+        self.work_crs = work_crs
         self.raster_path: Path | None = None
         self.raster_crs = None
         self.raster_bounds = None            #: (l, b, r, t) in the raster CRS
@@ -693,7 +859,7 @@ class TerrainEditorTester(QMainWindow):
         self._drawn_borders = None
         self._lobe_artists: list = []
         self._solid_meshes = []      #: vispy visuals, detached on each rebuild
-        # Stage 1/2 state.  Regions are held in crs.working; their files and
+        # Stage 1/2 state.  Regions are held in work_crs; their files and
         # source CRSs are kept so saving writes back what came in.
         self.targets: dict = {}              #: name -> geometry, printed
         self.surrounding: dict = {}          #: name -> geometry, context only
@@ -709,10 +875,28 @@ class TerrainEditorTester(QMainWindow):
         self._settings_timer.setSingleShot(True)
         self._settings_timer.setInterval(SETTINGS_WRITE_MS)
         self._settings_timer.timeout.connect(self._write_settings)
+        self._output_timer = QTimer(self)
+        self._output_timer.setSingleShot(True)
+        self._output_timer.setInterval(OUTPUT_CHECK_MS)
+        self._output_timer.timeout.connect(self.output_changed)
         self._boundary_is_region = False     #: boundary came from the combo?
+        self._output_dir: Path | None = None    #: set by ``pin_project``
+        self.map_title = "Map"          #: what the single 3MF is called
+        self._printed_dir: Path | None = None   #: where Process All last wrote
+        self._saved_borders_dir: Path | None = None
+        self.background: Background | None = None   #: the picture and its place
+        self._background_pixels = None       #: None too if it cannot be read
+        self._background_file: Path | None = None   #: where a host keeps it
         # Connector editing: undo/redo hold whole lobe lists, the press is in
         # screen pixels, the drag is the index of the lobe being moved.
         self._selected_split: int | None = None   #: the split clicked
+        self._selected_bridge: int | None = None  #: the bridge clicked
+        #: The bridge being drawn: the points clicked so far.
+        self._bridge_points: list = []
+        #: Bridges kept for the next Define while the borders are stale.
+        self._kept_bridges: list = []
+        #: Borders whose hand work the next Define puts back (redefine_from).
+        self.carried = None
         self._lobe_undo: list = []
         self._lobe_redo: list = []
         self._press = None
@@ -765,6 +949,25 @@ class TerrainEditorTester(QMainWindow):
             "never printed and get no connectors.")
         self.btn_remove = self._button("Remove", self.remove_selected_region)
         self.btn_remove.setToolTip("Drop the region selected in the list.")
+        printer = load_border_settings(*settings_files())
+        self.bed_spin = self._spin(
+            *BED_RANGE_MM, printer.bed_mm, 0,
+            "The width of your printer's bed. The bed is taken as square: "
+            "for one that is not, enter its shorter side. A piece of the "
+            "border bar that will not fit is drawn red on the Borders tab.")
+        self.bed_margin_spin = self._spin(
+            *BED_MARGIN_RANGE_MM, printer.bed_margin_mm, 1,
+            "Kept clear along each edge of the bed, for a brim or clips. A "
+            "piece has to fit inside what is left.")
+        self.nozzle_spin = self._mm_spin(
+            printer.nozzle_mm, *NOZZLE_RANGE_MM,
+            "The width of your printer's nozzle. A connector's neck must be "
+            "at least two nozzles wide, or as wide as Width asks for if that "
+            "is less. It does not change Res or the seam clean-up.")
+        for spin in self._printer_spins():
+            # Typing 220 is one change, not a check of beds 2, 22 and 220.
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(self._on_printer)
         self.region_list = QListWidget()
         self.region_list.setMaximumHeight(90)
 
@@ -772,12 +975,18 @@ class TerrainEditorTester(QMainWindow):
         self.grp_regions = self._group(
             "Regions", self.btn_add_targets, self.btn_add_surrounding,
             self.btn_remove)
+        self.grp_printer = self._group(
+            "Printer", "Bed width (mm)", self.bed_spin,
+            "Margin (mm)", self.bed_margin_spin,
+            "Nozzle (mm)", self.nozzle_spin)
         import_page = QWidget()
         import_layout = QVBoxLayout(import_page)
         import_layout.setContentsMargins(4, 4, 4, 4)   # docs/UI_GUIDE.md §1
         import_layout.setSpacing(4)
-        import_layout.addLayout(self._row(self.grp_dem, self.grp_regions))
+        import_layout.addLayout(self._row(self.grp_dem, self.grp_regions,
+                                          self.grp_printer))
         import_layout.addWidget(self.region_list)
+        import_layout.addStretch(1)      # the Borders tab sets the height
 
         # -- stage 2: borders ------------------------------------------------
         defaults = load_border_settings(*settings_files())
@@ -826,6 +1035,13 @@ class TerrainEditorTester(QMainWindow):
             "not. 0.5 is half the width; 0 bridges nothing "
             "(borders.bridge_gap_ratio).")
         self.bridge_spin.setSingleStep(0.1)
+        self.gap_fill_spin = self._mm_spin(
+            defaults.gap_fill_mm, 0.0, 10.0,
+            "Where a border meets a broken coast, every inlet is a hole or a "
+            "notch in the bar, and what is left can be too thin to print. "
+            "Water in the bar or along its edge narrower than this is filled. "
+            "No land is taken from a province. 0 fills nothing "
+            "(borders.gap_fill_mm).")
         self.chk_connectors = QCheckBox("Place")
         self.chk_connectors.setChecked(defaults.connectors)
         self.chk_connectors.setToolTip(
@@ -837,7 +1053,7 @@ class TerrainEditorTester(QMainWindow):
         for widget in (self.coast_spin, self.internal_spin, self.min_seg_spin,
                        self.min_angle_spin, self.width_spin,
                        self.enclave_spin, self.bridge_spin,
-                       self.spacing_spin):
+                       self.gap_fill_spin, self.spacing_spin):
             widget.valueChanged.connect(self._invalidate_borders)
         self.chk_connectors.toggled.connect(self._invalidate_borders)
         # The connector's shape.  Unlike the settings above these do not stale
@@ -919,16 +1135,39 @@ class TerrainEditorTester(QMainWindow):
                                             enabled=False)
         self.btn_edit_splits.setCheckable(True)
         self.btn_edit_splits.setToolTip(
-            "Plan where the border bar is cut into printable pieces -- it is "
-            "never cut for you. With this on, click the corridor to put a "
+            "Plan by hand where the border bar is cut into printable pieces. "
+            "With this on, click the corridor to put a "
             "split straight across it there, click a split to select it, and "
             "Remove takes the selected one away; drag to pan. A split is "
             "refused through a connector. The bar is slate where a piece fits "
             "the bed and red where it is too big, here and in the 3D view.")
         self.btn_edit_splits.toggled.connect(self._on_splits_toggled)
+        self.btn_auto_split = self._button("Auto Split", self.auto_split,
+                                           enabled=False)
+        self.btn_auto_split.setToolTip(
+            "Add the fewest splits that make every border piece fit the bed, "
+            "and one more where that saves a whole plate, "
+            "clear of the connectors and junctions. Each piece keeps at least "
+            "one connector. Splits already there stay, and one Undo takes "
+            "these away again. Can take half a minute on a large map.")
         self.btn_remove_split = self._button("Remove", self.remove_split,
                                              enabled=False)
         self.btn_remove_split.setToolTip("Remove the selected split.")
+        self.btn_draw_bridge = self._button("Draw Bridge", None,
+                                            enabled=False)
+        self.btn_draw_bridge.setCheckable(True)
+        self.btn_draw_bridge.setToolTip(
+            "Draw a strip of bar across water, to hold an island to the rest "
+            "-- PEI to New Brunswick or Nova Scotia. With this on, click "
+            "points from one coast to the other and double-click the last "
+            "one (or press Enter) to finish; Esc lets it go. It is the corridor's width and "
+            "stops at the coasts, and joins the bar like any other stretch. "
+            "Put the provinces it joins in a print group, or nothing holds "
+            "it and it is not built. Click a bridge to select it.")
+        self.btn_draw_bridge.toggled.connect(self._on_bridges_toggled)
+        self.btn_remove_bridge = self._button("Remove", self.remove_bridge,
+                                              enabled=False)
+        self.btn_remove_bridge.setToolTip("Remove the selected bridge.")
         self.btn_pick_pieces = self._button("Pieces", None, enabled=False)
         self.btn_pick_pieces.setCheckable(True)
         self.btn_pick_pieces.setToolTip(
@@ -942,7 +1181,7 @@ class TerrainEditorTester(QMainWindow):
         self.lbl_pieces = QLabel()
         self.lbl_pieces.setToolTip(
             "How many pieces the bar prints in, and how many of them will not "
-            "fit the bed (print.bed_mm less print.bed_margin_mm each side) "
+            "fit the bed (Printer, on the Import tab, less its margin) "
             "at any turn -- diagonally included, as a slicer would place it. "
             "A piece that carries no connector is unconnected: nothing would "
             "hold it to a province, so it is drawn pale and not built.")
@@ -985,9 +1224,47 @@ class TerrainEditorTester(QMainWindow):
         for widget in (self.sel_angle_spin, self.sel_depth_spin):
             widget.setEnabled(False)          # until one is selected
 
+        self.btn_group = self._button("Group …", self.new_group,
+                                      enabled=False)
+        self.btn_group.setToolTip(
+            "Print touching provinces together, as one multi-colour model: "
+            "tick them, and every piece of the bar that runs only along them "
+            "(or along regions not printed) is fused in with them -- no "
+            "connectors, printed in place, drawn teal. Process All writes the "
+            "group as group_<name>.3mf, each province on its own filament and "
+            "the fused bar on the next. Split the bar where the group meets a "
+            "province outside it: a piece that runs along one too stays "
+            "loose, with dovetails.")
+        self.group_combo = QComboBox()
+        self.group_combo.setMinimumContentsLength(10)
+        self.group_combo.setToolTip(
+            "The print groups, each with its provinces in filament order. "
+            "Ungroup dissolves the one shown. The report below the rows says "
+            "how many pieces of bar are fused into them, and how many seams "
+            "between two members are still in a loose piece -- edged orange "
+            "on the map: split them off where the group meets a province "
+            "outside it, and they fuse.")
+        self.btn_ungroup = self._button("Ungroup", self.ungroup,
+                                        enabled=False)
+        self.btn_ungroup.setToolTip(
+            "Dissolve the print group shown: its provinces print on their "
+            "own again, and the bar between them with dovetails.")
+
+        self.btn_bambu = self._button("Bambu Settings …",
+                                      self.choose_bambu_project)
+        self.btn_bambu.setToolTip(
+            "Pick a project saved in Bambu Studio -- one with as many "
+            "filaments as your biggest print group has provinces, plus one "
+            "for its bar. A group's 3MF borrows its printer, process and "
+            "filaments, with the group's colours set on them: Bambu Studio "
+            "keeps each part on its own filament only in a file with a whole "
+            "set of its settings. Without one, a group loads all on one "
+            "filament (print.bambu_project, kept for next time).")
+
         self.grp_simplify = self._group(
             "Simplify", "Coast (mm)", self.coast_spin,
-            "Shared (mm)", self.internal_spin)
+            "Shared (mm)", self.internal_spin,
+            "Fill gaps (mm)", self.gap_fill_spin)
         self.grp_seams = self._group(
             "Seam clean-up", "Min seg (mm)", self.min_seg_spin,
             "Min angle (°)", self.min_angle_spin)
@@ -1013,30 +1290,80 @@ class TerrainEditorTester(QMainWindow):
             "By hand", self.btn_edit_lobes, self.btn_lobe_undo,
             self.btn_lobe_redo)
         self.grp_splits = self._group(
-            "Splits", self.btn_edit_splits, self.btn_remove_split,
+            "Splits", self.btn_auto_split, self.btn_edit_splits, self.btn_remove_split,
             self.btn_pick_pieces, self.lbl_pieces)
+        self.grp_bridges = self._group(
+            "Bridges", self.btn_draw_bridge, self.btn_remove_bridge)
         self.grp_selected = self._group(
             "Selected connector", self.sel_label,
             "Angle (°)", self.sel_angle_spin,
             "Depth (mm)", self.sel_depth_spin,
             self.btn_sel_reset, self.btn_sel_delete)
+        self.grp_print_groups = self._group(
+            "Print groups", self.btn_group, self.group_combo,
+            self.btn_ungroup, self.btn_bambu)
+
+        # -- the picture behind the map --------------------------------------
+        self.btn_background = self._button("Import …",
+                                           self.choose_background)
+        self.btn_background.setToolTip(
+            "Lay a picture behind this map, to work from: a sketch, or a plan "
+            "of the splits. Only looked at; nothing is built from it. A world "
+            "file beside it (plan.pgw for plan.png, in EPSG:3347) places it "
+            "exactly; any other picture is fitted round the provinces.")
+        self.btn_background_show = self._button("Show", None)
+        self.btn_background_show.setCheckable(True)
+        self.btn_background_show.setToolTip("Show or hide the picture.")
+        self.btn_background_clear = self._button("Remove",
+                                                 self.remove_background)
+        self.btn_background_clear.setToolTip(
+            "Take the picture off the map. Its file is left alone.")
+        self.land_spin = self._spin(
+            0, 100, DEFAULT_LAND, 0,
+            "How solid the land is drawn over the picture: 100 hides it but "
+            "for the sea, 0 leaves only the outlines and the bar.")
+        self.land_spin.setSingleStep(10)
+        self.background_size_spin = self._spin(
+            1, 1000, 100, 1, "The picture's size, against where it was put.")
+        self.background_right_spin = self._spin(
+            -20_000, 20_000, 0, 0,
+            "Move the picture right, in km on the ground. At 1:10,000,000, "
+            "10 km is 1 mm of print.")
+        self.background_up_spin = self._spin(
+            -20_000, 20_000, 0, 0, "Move the picture up, in km on the ground.")
+        for spin in (self.background_right_spin, self.background_up_spin):
+            spin.setSingleStep(10)
+        self.grp_background = self._group(
+            "Background", self.btn_background, self.btn_background_show,
+            self.btn_background_clear, "Land (%)", self.land_spin,
+            "Size (%)", self.background_size_spin,
+            "Right (km)", self.background_right_spin,
+            "Up (km)", self.background_up_spin)
+        self.btn_background_show.toggled.connect(self._on_background_controls)
+        for spin in self._background_spins():
+            spin.valueChanged.connect(self._on_background_controls)
+        self._sync_background()
 
         # One job a row: row 1 defines the borders (and saves and loads
-        # them); row 2 is the bar -- how wide, what it takes in, where it is
+        # them, and draws the bridges Define cannot make); row 2 is the bar -- how wide, what it takes in, where it is
         # cut; row 3 is the connectors on it, where they go and what shape
-        # they are; row 4 is editing them by hand, and the one selected.
+        # they are; row 4 is editing them by hand, and the one selected;
+        # row 5 is the picture behind the map.
         borders_page = QWidget()
         borders_layout = QVBoxLayout(borders_page)
         borders_layout.setContentsMargins(4, 4, 4, 4)   # docs/UI_GUIDE.md §1
         borders_layout.setSpacing(4)
         borders_layout.addLayout(self._row(
-            self.grp_simplify, self.grp_seams, self.grp_borders))
+            self.grp_simplify, self.grp_seams, self.grp_borders,
+            self.grp_bridges))
         borders_layout.addLayout(self._row(self.grp_corridor,
                                            self.grp_splits))
         borders_layout.addLayout(self._row(
             self.grp_connectors, self.grp_shape, self.grp_fit))
         borders_layout.addLayout(self._row(self.grp_by_hand,
-                                           self.grp_selected))
+                                           self.grp_selected,
+                                           self.grp_print_groups))
+        borders_layout.addLayout(self._row(self.grp_background))
         borders_layout.addWidget(self.border_report)
 
         # -- stage 3: STL -- the original harness ----------------------------
@@ -1049,11 +1376,13 @@ class TerrainEditorTester(QMainWindow):
 
         self.crs_combo = QComboBox()
         self.crs_combo.setEditable(True)
-        self.crs_combo.addItems(CRS_CHOICES)
+        self.crs_combo.addItems(CRS_CHOICES if work_crs in CRS_CHOICES
+                                else [work_crs])
         self.crs_combo.setToolTip(
-            "CRS the output is built in. EPSG:3347 is this project's print "
-            "CRS — the one the borders and dovetails are built in. Leaving the "
-            "DEM in EPSG:3979 misplaces a province by ~5 mm.")
+            f"CRS the output is built in. {work_crs} is this project's print "
+            "CRS — the one the borders and dovetails are built in. A province "
+            "built in another, such as the DEM's own, is misplaced by "
+            "millimetres.")
         self.crs_combo.currentTextChanged.connect(self._invalidate_raster)
 
         # 0 m means "native resolution" — the libs' own convention.
@@ -1210,7 +1539,7 @@ class TerrainEditorTester(QMainWindow):
         self.chk_pockets.setToolTip(
             "Carve the dovetail pockets this province's connectors key into. "
             "Needs borders defined with connectors, and the crop in "
-            f"{EPSG_WORKING}.")
+            f"{work_crs}.")
         self.chk_pockets.toggled.connect(self._invalidate_mesh)
 
         self.btn_build = self._button("Build STL", self.build_stl,
@@ -1228,8 +1557,7 @@ class TerrainEditorTester(QMainWindow):
                                           self.build_border_bar, enabled=False)
         self.btn_build_bar.setToolTip(
             "Extrude the corridor (and its connector layer), then split it to "
-            f"the {_cfg('print.bed_mm'):.0f} mm bed (print.bed_mm, "
-            "print.bed_margin_mm).\n\n"
+            "the bed set under Printer on the Import tab.\n\n"
             "With a DEM imported the top is draped over the terrain, read at "
             "the bar's own Res and the Resample / Exag / Base / Floor the "
             "solids use, so it "
@@ -1264,7 +1592,34 @@ class TerrainEditorTester(QMainWindow):
             "with the CRS, Resample, Cut and Solid settings here. A province "
             "that fails is reported and the rest go on. Asks before writing "
             "over files already there.")
-        self.grp_everything = self._group("Everything", self.btn_print_all)
+        self.btn_open_output = self._button(
+            "Open Output Folder", self.open_output_folder, enabled=False)
+        self.btn_open_output.setToolTip(
+            "Show the folder Process All writes to. Needs an STL or a group "
+            "model there, from this run or an earlier one.")
+        self.chk_single = QCheckBox("Also one 3MF")
+        self.chk_single.setChecked(bool(_cfg("print.single_3mf")))
+        self.chk_single.setToolTip(
+            "Process All also writes everything.3mf: the whole map as one "
+            "Bambu Studio project. Each province is on its own plate, a print "
+            "group is one plate, and the border pieces share the last ones. "
+            "A province too big for the bed is parted between its islands "
+            "onto several.\n\n"
+            "The provinces are coloured so that no two neighbours match, and "
+            "the border bar has the darkest filament. The file has five "
+            "filaments, all Generic PLA: up to four colours for the map and "
+            "one for the bar. The printer comes from the Bambu Settings … "
+            "project: pick it on the Borders tab.")
+        # One above the other: side by side they make this the widest row,
+        # and the window too wide for a 1080p desktop.
+        everything = QWidget()
+        stack = QVBoxLayout(everything)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.setSpacing(4)
+        stack.addWidget(self.btn_print_all)
+        stack.addWidget(self.chk_single)
+        stack.addWidget(self.btn_open_output)
+        self.grp_everything = self._group("Everything", everything)
         self.grp_province = self._group("Province", self.province_combo)
         # The raster stage in two groups: the frame and pitch it is warped
         # to, then how it is cut -- and the run, which ends with the cut.
@@ -1289,7 +1644,14 @@ class TerrainEditorTester(QMainWindow):
         stl_layout = QVBoxLayout(stl_page)
         stl_layout.setContentsMargins(4, 4, 4, 4)   # docs/UI_GUIDE.md §1
         stl_layout.setSpacing(4)
-        stl_layout.addLayout(self._row(self.grp_province, self.grp_warp))
+        self.lbl_output = QLabel()
+        self.lbl_output.setWordWrap(True)
+        self.lbl_output.setFixedWidth(
+            self.fontMetrics().horizontalAdvance(OUTPUT_WIDEST))
+        self.grp_output = self._group("STLs in the project", self.lbl_output)
+        self.grp_output.hide()               # for a host to fill
+        stl_layout.addLayout(self._row(self.grp_province, self.grp_warp,
+                                       self.grp_output))
         # The bar beside the cut rather than the solid: it is built once for
         # the whole map, and the solid's row is full with its own controls.
         stl_layout.addLayout(self._row(self.grp_cut, self.grp_bar,
@@ -1380,11 +1742,12 @@ class TerrainEditorTester(QMainWindow):
         for entry in (self.coast_spin, self.internal_spin, self.min_seg_spin,
                       self.min_angle_spin, self.width_spin,
                       self.enclave_spin, self.bridge_spin,
-                      self.spacing_spin,
+                      self.gap_fill_spin, self.spacing_spin,
                       *self._shape_spins(), self.sel_angle_spin,
                       self.sel_depth_spin, self.res_spin, self.buf_spin,
                       self.cache_spin, self.exag_spin, self.base_spin,
                       self.floor_spin, self.tri_spin, self.simplify_spin,
+                      *self._background_spins(), *self._printer_spins(),
                       self.crs_combo.lineEdit()):
             entry.installEventFilter(self)
 
@@ -1464,11 +1827,13 @@ class TerrainEditorTester(QMainWindow):
 
     def _groups(self) -> tuple:
         """Every group of controls, on every tab."""
-        return (self.grp_dem, self.grp_regions, self.grp_simplify,
-                self.grp_seams, self.grp_corridor, self.grp_borders,
+        return (self.grp_dem, self.grp_regions, self.grp_printer,
+                self.grp_simplify, self.grp_seams, self.grp_corridor,
+                self.grp_borders,
                 self.grp_connectors, self.grp_shape, self.grp_fit,
                 self.grp_by_hand, self.grp_selected, self.grp_splits,
-                self.grp_province,
+                self.grp_bridges, self.grp_print_groups,
+                self.grp_background, self.grp_province,
                 self.grp_warp, self.grp_cut, self.grp_solid,
                 self.grp_everything, self.grp_bar)
 
@@ -1540,8 +1905,11 @@ class TerrainEditorTester(QMainWindow):
                 (self.btn_load_borders, "Ctrl+L"),
                 (self.btn_edit_lobes, "E"),
                 (self.btn_edit_splits, "X"),
+                (self.btn_auto_split, "Shift+X"),
                 (self.btn_remove_split, "Backspace"),
                 (self.btn_pick_pieces, "K"),
+                (self.btn_draw_bridge, "W"),
+                (self.btn_remove_bridge, "Shift+W"),
                 (self.btn_sel_reset, "R"),
                 (self.btn_sel_delete, QKeySequence.StandardKey.Delete),
                 (self.btn_run, "C"),
@@ -1551,6 +1919,13 @@ class TerrainEditorTester(QMainWindow):
                 (self.btn_build_bar, "B"),
                 (self.btn_save_bar, "Ctrl+Shift+B"),
                 (self.btn_print_all, "Ctrl+E"),
+                (self.btn_open_output, "Ctrl+Shift+O"),
+                (self.btn_bambu, "Ctrl+Shift+E"),
+                (self.btn_group, "G"),
+                (self.btn_ungroup, "U"),
+                (self.btn_background, "I"),
+                (self.btn_background_show, "H"),
+                (self.btn_background_clear, "Shift+I"),
         ):
             widget.setShortcut(QKeySequence(sequence))
             self._hint(widget, widget.shortcut())
@@ -1585,6 +1960,30 @@ class TerrainEditorTester(QMainWindow):
         self.ax.set_ylim(y0 + dy, y1 + dy)
         self.canvas.draw_idle()
 
+    @property
+    def busy(self) -> bool:
+        """Whether a worker is running, which must not be destroyed."""
+        return self._thread is not None
+
+    def pin_project(self, output_dir, borders_dir,
+                    background_file=None) -> None:
+        """
+        Hand the inputs and the output folders to a host window.
+
+        The host adds the regions and the DEM, so the buttons that would add
+        others are hidden, keys and all. Process All writes to ``output_dir``
+        with no dialog, and the other saves start there.  The picture behind
+        the map is read from ``background_file``, and kept there.
+        """
+        self._output_dir = Path(output_dir)
+        self._saved_borders_dir = Path(borders_dir)
+        self._update_output_button()
+        self.grp_dem.hide()
+        self.grp_regions.hide()
+        if background_file is not None:
+            self._background_file = Path(background_file)
+            self._reopen_background()
+
     def _update_title(self) -> None:
         name = self.raster_path.name if self.raster_path else "(no file)"
         self.setWindowTitle(f"Terrain Editor — {name}")
@@ -1615,8 +2014,9 @@ class TerrainEditorTester(QMainWindow):
         for path in paths:
             path = Path(path)
             try:
-                geom, source_crs = load_region(path)
+                geom, source_crs = load_region(path, self.work_crs)
             except Exception as exc:
+                log.exception("%s not read", path)
                 failures.append(f"{path.name}: {exc}")
                 continue
             name = path.stem
@@ -1688,6 +2088,151 @@ class TerrainEditorTester(QMainWindow):
             text += f" Touching nothing, so no corridor: {', '.join(lonely)}."
         return text + " Set the tolerances and click ‘Define Borders’."
 
+    # -- stage 1: the printer -------------------------------------------------
+    def _printer_spins(self) -> tuple:
+        return tuple(getattr(self, control)
+                     for _, _, control in SAVED_PRINTER_SETTINGS)
+
+    def _printer_values(self) -> dict:
+        return {field: getattr(self, control).value()
+                for field, _, control in SAVED_PRINTER_SETTINGS}
+
+    def _on_printer(self, *_) -> None:
+        """The printer changed: hold the defined borders against the new one.
+        Nothing moves, so there is nothing to define again or to undo."""
+        if self.borders is None:
+            return
+        old = self.borders.settings
+        new = replace(old, **self._printer_values())
+        if new == old:
+            return
+        self.borders.settings = new
+        if (new.bed_mm, new.bed_margin_mm) != (old.bed_mm, old.bed_margin_mm):
+            self._invalidate_bar()        # which of its pieces are red
+        self._update_border_controls()
+        self.border_report.setText(self._borders_text())
+        self.status.setText(f"Border bar on this printer: "
+                            f"{self._pieces_text()}.{self._faults_text()}")
+        if self._showing_borders():
+            self._draw_borders()
+
+    # -- stage 2: the picture behind the map ----------------------------------
+    def _background_spins(self) -> tuple:
+        return (self.land_spin, self.background_size_spin,
+                self.background_right_spin, self.background_up_spin)
+
+    def choose_background(self) -> None:
+        start = (self.background.path.parent if self.background is not None
+                 else self._background_file.parent
+                 if self._background_file is not None else Path.cwd())
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import a background picture", str(start), PICTURE_FILTER)
+        if path:
+            self.import_background(path)
+
+    def import_background(self, path) -> bool:
+        """Lay the picture at ``path`` behind the map; False if it cannot be."""
+        shapes = [*self.targets.values()] or [*self.surrounding.values()]
+        if not shapes:
+            self.status.setText("Add provinces first: a background is placed "
+                                "against them.")
+            return False
+        try:
+            pixels, size = read_picture(path)
+        except BackgroundError as exc:
+            log.exception("Background not read")
+            QMessageBox.warning(self, "Background not imported", str(exc))
+            return False
+        boxes = np.array([geom.bounds for geom in shapes])
+        self._background_pixels = pixels
+        self.background, placed = place_picture(
+            path, size, (*boxes[:, :2].min(axis=0), *boxes[:, 2:].max(axis=0)))
+        self._sync_background()
+        kept = self._keep_background()
+        if self._showing_borders():
+            self._draw_borders()
+        if kept:
+            self.status.setText(f"{Path(path).name} is behind the map, " + (
+                "placed by its world file." if placed else
+                "fitted round the provinces. Move it with Size, Right and Up."))
+        return True
+
+    def _reopen_background(self) -> None:
+        """Pick up the picture the project keeps, if it is still there."""
+        self.background = load_background(self._background_file)
+        self._background_pixels = None
+        if self.background is not None:
+            try:
+                self._background_pixels, _ = read_picture(self.background.path)
+            except BackgroundError as exc:      # its place is kept for later
+                log.warning("Background not shown: %s", exc)
+                self.btn_background_show.setToolTip(
+                    f"Not shown. {exc}\n\nShortcut: H")
+        self._sync_background()
+
+    def remove_background(self) -> None:
+        self.background = self._background_pixels = None
+        self._sync_background()
+        if self._keep_background():
+            self.status.setText("Took the picture off the map.")
+        if self._showing_borders():
+            self._draw_borders()
+
+    def _keep_background(self) -> bool:
+        """Write the picture's place to the project; False if that failed."""
+        if self._background_file is not None:
+            try:
+                save_background(self._background_file, self.background)
+            except OSError as exc:
+                log.exception("Background not kept")
+                self.status.setText("The background was not saved in the "
+                                    f"project: {exc}")
+                return False
+        return True
+
+    def _sync_background(self) -> None:
+        """Set the controls to the picture there is, without them answering."""
+        there = self.background
+        shown = there or Background(Path(), (0, 0, 1, 1), show=False)
+        self.btn_background_clear.setEnabled(there is not None)
+        controls = (self.btn_background_show, *self._background_spins())
+        for control, value in zip(controls, (
+                shown.show, shown.land, shown.size, shown.right_km,
+                shown.up_km)):
+            control.blockSignals(True)
+            (control.setChecked if control is self.btn_background_show
+             else control.setValue)(value)
+            control.blockSignals(False)
+            control.setEnabled(self._background_pixels is not None)
+
+    def _on_background_controls(self, *_) -> None:
+        if self.background is None:
+            return
+        self.background = replace(
+            self.background, show=self.btn_background_show.isChecked(),
+            land=self.land_spin.value(), size=self.background_size_spin.value(),
+            right_km=self.background_right_spin.value(),
+            up_km=self.background_up_spin.value())
+        self._keep_background()
+        if self._showing_borders():
+            self._draw_borders()
+
+    def _draw_background(self) -> float:
+        """Lay the picture under the map; returns the land's opacity over it."""
+        if (self.background is None or self._background_pixels is None
+                or not self.background.show):
+            return 1.0
+        ax = self.ax
+        image = ax.imshow(self._background_pixels, zorder=0, origin="upper",
+                          extent=self.background.extent)
+        # Not counted into the map's extent, so a big picture cannot shrink
+        # the map: the provinces alone say what the full view is.
+        image.sticky_edges.x.clear()
+        image.sticky_edges.y.clear()
+        ax.dataLim.set_points(Bbox.null().get_points())
+        ax.ignore_existing_data_limits = True
+        return self.background.land / 100
+
     # -- stage 2: borders ---------------------------------------------------
     def border_settings(self) -> BorderSettings:
         return load_border_settings(
@@ -1699,9 +2244,10 @@ class TerrainEditorTester(QMainWindow):
             width_mm=self.width_spin.value(),
             enclave_mm2=self.enclave_spin.value(),
             bridge_gap_ratio=self.bridge_spin.value(),
+            gap_fill_mm=self.gap_fill_spin.value(),
             connectors=self.chk_connectors.isChecked(),
             lobe_spacing_mm=self.spacing_spin.value(),
-            **self._shape_values())
+            **self._shape_values(), **self._printer_values())
 
     def define(self) -> None:
         """Run the Borders stage off the UI thread."""
@@ -1710,21 +2256,59 @@ class TerrainEditorTester(QMainWindow):
         self._set_busy(True)
         self.border_report.setText("Simplifying, carving the corridor, "
                                    "placing connectors …")
+        if self.carried is not None:
+            self._launch(CallWorker(redefine_borders, dict(self.targets),
+                                    dict(self.surrounding),
+                                    self.border_settings(), self.carried,
+                                    self.work_crs),
+                         self._on_carried)
+            return
         self._launch(CallWorker(define_borders, dict(self.targets),
                                 dict(self.surrounding),
-                                self.border_settings()),
+                                self.border_settings(), self.work_crs),
                      self._on_borders)
+
+    def redefine_from(self, old: BorderDefinition) -> None:
+        """Define the borders on the provinces as they are now, with the
+        settings of ``old`` and the work done on it by hand put back.  Should
+        that fail, ``old`` waits for the next Define."""
+        self._show_settings(old.settings)
+        self.carried = old
+        self.tabs.setCurrentIndex(1)
+        self.define()
+
+    def _on_carried(self, result) -> None:
+        self._teardown_thread()
+        self._set_busy(False)
+        definition, report = result
+        self.apply_borders(definition)
+        self.status.setText(report.text())
 
     def _on_borders(self, definition) -> None:
         self._teardown_thread()
         self._set_busy(False)
+        # The bridges were drawn by hand: they outlast Define, as long as
+        # each still joins something.
+        old = self.borders.bridges if self.borders is not None \
+            else self._kept_bridges
+        definition.bridges = [b for b in old if bridge_shape(
+            definition, b.line, b.width_mm)[0] is not None]
+        lost = len(old) - len(definition.bridges)
         self.apply_borders(definition)
+        if lost:
+            self.status.setText(
+                f"{self.status.text()} {lost} bridge(s) dropped: they no "
+                "longer join two provinces.".strip())
 
     def apply_borders(self, definition: BorderDefinition) -> None:
         """Adopt a border definition: report it, draw it, hand it to stage 3."""
         self.borders = definition
         self._selected = None
         self._selected_split = None
+        self._selected_bridge = None
+        self._bridge_points = []
+        self._kept_bridges = []
+        self.carried = None
         self._lobe_undo.clear()
         self._lobe_redo.clear()
         self._invalidate_bar()
@@ -1752,7 +2336,7 @@ class TerrainEditorTester(QMainWindow):
         d = self.borders
         text = (f"{len(d.simplified)} regions: {d.vertices_before:,} → "
                 f"{d.vertices_after:,} vertices. Seams: {d.short_segments} "
-                f"run(s) under {_cfg('seam.nozzle_mm'):.2f} mm, {d.spikes} "
+                f"run(s) under {d.nozzle_mm:.2f} mm, {d.spikes} "
                 f"spike(s) under {_cfg('seam.spike_angle_deg'):.0f}°. "
                 + (f"{d.overlap_mm2:.2f} mm² claimed by two provinces, handed "
                    "back to the one that held it." if d.overlap_mm2 > 1e-4
@@ -1767,11 +2351,14 @@ class TerrainEditorTester(QMainWindow):
             text += " No corridor: the provinces touch nothing."
         else:
             text += (f" Bar in {self._pieces_text()} "
-                     f"({len(d.splits)} split(s)).")
+                     f"({len(d.splits)} split(s)"
+                     f"{self._bridges_text()}).")
             text += f" Corridor {s.width_mm:.2f} mm"
             if d.enclaves:
                 text += (f", {d.enclaves} enclave(s) "
                          f"({d.enclaves_mm2:.2f} mm²) added to it")
+            if d.filled_mm2:
+                text += f", {d.filled_mm2:.2f} mm² of narrow water filled"
             if s.connectors:
                 text += f", {len(d.lobes)} connector(s)"
                 bad = sum(1 for code in d.faults() if code)
@@ -1784,6 +2371,8 @@ class TerrainEditorTester(QMainWindow):
                                     in d.drop_reasons.items())
                     text += f" ({d.lobes_dropped} dropped: {why})"
             text += "."
+        if d.groups:
+            text += f" {self._groups_text().capitalize()}."
         return text + " Save them, or build the STLs on tab 3."
 
     def _invalidate_borders(self) -> None:
@@ -1791,7 +2380,10 @@ class TerrainEditorTester(QMainWindow):
         it describe borders that are no longer asked for."""
         if self.borders is None and self.bar is None:
             return
+        if self.borders is not None:
+            self._kept_bridges = list(self.borders.bridges)
         self.borders = None
+        self._bridge_points = []
         self._lobe_undo.clear()
         self._lobe_redo.clear()
         self._invalidate_bar()
@@ -1813,12 +2405,14 @@ class TerrainEditorTester(QMainWindow):
         self.btn_save_bar.setEnabled(self.bar is not None and not busy)
         self.btn_print_all.setEnabled(self.raster_path is not None
                                       and bool(self.targets) and not busy)
+        self._update_output_button()
         editable = self.connectors_editable() and not busy
         self.btn_edit_lobes.setEnabled(editable)
         if not self.connectors_editable() and self.btn_edit_lobes.isChecked():
             self.btn_edit_lobes.setChecked(False)
         splittable = self.splits_editable() and not busy
         self.btn_edit_splits.setEnabled(splittable)
+        self.btn_auto_split.setEnabled(splittable)
         if not self.splits_editable() and self.btn_edit_splits.isChecked():
             self.btn_edit_splits.setChecked(False)
         if self._selected_split is not None and (
@@ -1830,8 +2424,23 @@ class TerrainEditorTester(QMainWindow):
         self.btn_pick_pieces.setEnabled(splittable)
         if not self.splits_editable() and self.btn_pick_pieces.isChecked():
             self.btn_pick_pieces.setChecked(False)
+        bridgeable = self.borders is not None and not busy
+        self.btn_draw_bridge.setEnabled(bridgeable)
+        if self.borders is None and self.btn_draw_bridge.isChecked():
+            self.btn_draw_bridge.setChecked(False)
+        if self._selected_bridge is not None and (
+                self.borders is None
+                or self._selected_bridge >= len(self.borders.bridges)):
+            self._selected_bridge = None
+        self.btn_remove_bridge.setEnabled(
+            bridgeable and self._selected_bridge is not None)
         self.lbl_pieces.setText(self._pieces_text())
-        editable = editable or splittable
+        self._refresh_group_combo()
+        groupable = self.borders is not None and not busy
+        self.btn_group.setEnabled(groupable and len(self._ungrouped()) >= 2)
+        self.btn_ungroup.setEnabled(groupable
+                                    and self.group_combo.count() > 0)
+        editable = editable or splittable or bridgeable
         self.btn_lobe_undo.setEnabled(editable and bool(self._lobe_undo))
         if hasattr(self, "sel_angle_spin"):
             self._sync_selected()
@@ -1842,17 +2451,19 @@ class TerrainEditorTester(QMainWindow):
             self.buf_spin.setValue(0.0)
             self.buf_spin.blockSignals(False)
         self.buf_spin.setEnabled(self.borders is None and not busy)
+        self.state_changed.emit()
 
     def save_borders(self) -> None:
         if self.borders is None:
             return
         folder = QFileDialog.getExistingDirectory(
-            self, "Save borders into folder", self._save_dir())
+            self, "Save borders into folder", self._borders_dir())
         if not folder:
             return
         try:
             written = self.write_borders(Path(folder))
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
             return
         self.status.setText(f"Saved {len(written)} file(s) to {folder}.")
@@ -1866,12 +2477,14 @@ class TerrainEditorTester(QMainWindow):
         if self._thread is not None:
             return
         folder = QFileDialog.getExistingDirectory(
-            self, "Load borders from folder", self._save_dir())
+            self, "Load borders from folder", self._borders_dir())
         if not folder:
             return
         try:
-            definition = read_borders(Path(folder), self.border_settings())
+            definition = read_borders(Path(folder), self.border_settings(),
+                                      self.work_crs)
         except Exception as exc:
+            log.exception("Load failed")
             QMessageBox.critical(self, "Load failed", str(exc))
             return
         if not self.adopt_borders(definition):
@@ -1893,9 +2506,17 @@ class TerrainEditorTester(QMainWindow):
                 "Borders not loaded: add these provinces on the Import tab "
                 f"first -- {', '.join(missing)}.")
             return False
-        # The controls take the saved settings without reading them as a
-        # change: a change would discard the definition being loaded.
-        s = definition.settings
+        self._show_settings(definition.settings)
+        # Everything outside the definition comes from the window: the
+        # surrounding regions are drawn as context, as Define draws them.
+        for name, geom in self.surrounding.items():
+            definition.simplified.setdefault(name, geom)
+        self.apply_borders(definition)
+        return True
+
+    def _show_settings(self, s: BorderSettings) -> None:
+        """Set the Borders controls to ``s`` without reading it as a change:
+        a change would discard the definition ``s`` belongs to."""
         for widget, value in ((self.coast_spin, s.coast_tol_mm),
                               (self.internal_spin, s.internal_tol_mm),
                               (self.min_seg_spin, s.min_segment_mm),
@@ -1903,6 +2524,7 @@ class TerrainEditorTester(QMainWindow):
                               (self.width_spin, s.width_mm),
                               (self.enclave_spin, s.enclave_mm2),
                               (self.bridge_spin, s.bridge_gap_ratio),
+                              (self.gap_fill_spin, s.gap_fill_mm),
                               (self.spacing_spin, s.lobe_spacing_mm),
                               *zip(self._shape_spins(),
                                    (getattr(s, f) for f in SHAPE_FIELDS))):
@@ -1912,12 +2534,6 @@ class TerrainEditorTester(QMainWindow):
         self.chk_connectors.blockSignals(True)
         self.chk_connectors.setChecked(s.connectors)
         self.chk_connectors.blockSignals(False)
-        # Everything outside the definition comes from the window: the
-        # surrounding regions are drawn as context, as Define draws them.
-        for name, geom in self.surrounding.items():
-            definition.simplified.setdefault(name, geom)
-        self.apply_borders(definition)
-        return True
 
     # -- stage 3: which province --------------------------------------------
     def _refresh_provinces(self) -> None:
@@ -1941,7 +2557,8 @@ class TerrainEditorTester(QMainWindow):
         """Make ``name`` the boundary the crop and the solid are cut to."""
         geom = self.province_geom(name) if name else None
         if geom is not None:
-            self.boundary = gpd.GeoDataFrame(geometry=[geom], crs=EPSG_WORKING)
+            self.boundary = gpd.GeoDataFrame(geometry=[geom],
+                                             crs=self.work_crs)
             self.boundary_path = self.region_paths.get(name)
             self._boundary_is_region = True
         elif self._boundary_is_region:
@@ -1960,6 +2577,27 @@ class TerrainEditorTester(QMainWindow):
         return self.borders.province_lobes(self.province_combo.currentText())
 
     # -- stage 3: the border bar --------------------------------------------
+    def border_problems(self) -> list:
+        """What has to be put right in the borders before they can be built
+        and printed, a sentence each."""
+        d = self.borders
+        if d is None:
+            return ["Press Define."]
+        found = []
+        bad = self._invalid_lobes(d.kept_lobes())
+        if bad:
+            found.append(f"{bad} connector(s) are invalid (red): move, turn, "
+                         "resize or delete them.")
+        big = len(d.too_big())
+        if big:
+            found.append(f"{big} border piece(s) are too big for the bed "
+                         "(red): press Auto Split, or add splits by hand.")
+        big = [d.groups[i].name for i in d.group_too_big()]
+        if big:
+            found.append(f"Too big for the bed: {', '.join(big)}. Take a "
+                         "province out of the group.")
+        return found
+
     def _invalid_lobes(self, lobes) -> int:
         """How many of ``lobes`` are red."""
         faults = dict(zip(map(id, self.borders.lobes), self.borders.faults()))
@@ -1988,6 +2626,25 @@ class TerrainEditorTester(QMainWindow):
                                 str(self._tempdir / "border_surface.tif")),
                      self._on_bar)
 
+    def show_output_state(self, text: str, tip: str) -> None:
+        """Say on the STL tab how the pieces already built stand."""
+        self.lbl_output.setText(text)
+        self.lbl_output.setToolTip(tip)
+        self.grp_output.show()
+
+    def build_settings(self) -> dict:
+        """The settings of a Process All that shape what comes out."""
+        return dict(
+            dst_crs=self.target_crs() or self.work_crs,
+            res_m=None if self.chk_res_auto.isChecked()
+            else self.res_spin.value(),
+            crop=self.chk_crop.isChecked(),
+            all_touched=self.chk_touched.isChecked(),
+            resampling=self.resample_combo.currentText(),
+            terrain=self._terrain_params(), cut=self.chk_cut.isChecked(),
+            pockets=self.chk_pockets.isChecked(),
+            bar_res_m=self.bar_res_spin.value())
+
     def print_all_request(self, folder) -> dict:
         """What Process All runs: every province, cut to its trimmed shape
         once borders exist, with this tab's settings -- the arguments to
@@ -1998,18 +2655,11 @@ class TerrainEditorTester(QMainWindow):
             raster_path=str(self.raster_path), out_dir=Path(folder),
             provinces={name: self.province_geom(name) for name in names},
             work_dir=self._tempdir / "print_all", definition=self.borders,
-            dst_crs=self.target_crs() or EPSG_WORKING,
-            res_m=None if self.chk_res_auto.isChecked()
-            else self.res_spin.value(),
-            crop=self.chk_crop.isChecked(),
-            all_touched=self.chk_touched.isChecked(),
-            resampling=self.resample_combo.currentText(),
-            cache_mb=int(self.cache_spin.value()),
-            terrain=self._terrain_params(), cut=self.chk_cut.isChecked(),
-            pockets=self.chk_pockets.isChecked(),
-            bar=self.borders is not None,
-            bar_res_m=self.bar_res_spin.value(),
-            config=load_files(*settings_files()))
+            work_crs=self.work_crs, cache_mb=int(self.cache_spin.value()),
+            bar=self.borders is not None, **self.build_settings(),
+            bambu_settings=self._bambu_settings(),
+            single_3mf=self.chk_single.isChecked(), title=self.map_title,
+            config=_config(self.work_crs))
 
     def process_all(self) -> None:
         """Ask where, then build every province and the bar there."""
@@ -2026,25 +2676,55 @@ class TerrainEditorTester(QMainWindow):
                     f"Nothing processed: {bad} connector(s) are invalid "
                     "(red). Fix them on the Borders tab first.")
                 return
-        folder = QFileDialog.getExistingDirectory(
+        if self.chk_single.isChecked() and self._bambu_settings() is None:
+            self.status.setText(
+                "Nothing processed: Also one 3MF needs a project saved in "
+                "Bambu Studio, for its printer and filaments. Pick one with "
+                "Bambu Settings … on the Borders tab, or untick it.")
+            return
+        folder = self._output_dir or QFileDialog.getExistingDirectory(
             self, "Process all into folder", self._save_dir())
         if not folder:
             return
         request = self.print_all_request(folder)
         there = outputs(folder, request["provinces"])
         if there and QMessageBox.question(
-                self, "Write over files?",
+                self, "Replace files?",
                 f"{len(there)} file(s) in {Path(folder).name} will be "
-                "written over -- province STLs and frames, and the border "
-                "pieces there. Go on?") != QMessageBox.StandardButton.Yes:
+                "replaced -- province STLs and frames, and the border "
+                "pieces, group models and single 3MF there. Go on?") \
+                != QMessageBox.StandardButton.Yes:
             return
         self.start_print_all(request)
 
+    def output_folder(self) -> Path:
+        """Where the pieces are: the project's folder, or else the one
+        Process All last wrote to, or would start in."""
+        return self._output_dir or self._printed_dir or DEFAULT_SAVE_DIR
+
+    def _update_output_button(self) -> None:
+        """Open Output Folder is live once there is a piece to find there."""
+        self._output_timer.start()
+        folder = self.output_folder()
+        self.btn_open_output.setEnabled(any(
+            next(folder.glob(kind), None) for kind in ("*.stl", "*.3mf")))
+
+    def open_output_folder(self) -> None:
+        """Show the output folder in the desktop's file browser."""
+        folder = self.output_folder()
+        if not folder.is_dir():              # deleted since the button lit
+            self._update_output_button()
+            self.status.setText(f"{folder} is no longer there.")
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+            self.status.setText(f"Could not open {folder}.")
+
     def start_print_all(self, request: dict) -> None:
         """Run ``request`` off the UI thread, the progress bar counting."""
+        self._printed_dir = Path(request["out_dir"])
         self._set_busy(True)
         self.progress.setRange(0, max(1, len(request["provinces"])
-                                      + (1 if request["bar"] else 0)))
+                                      + (1 if request["bar"] else 0)
+                                      + bool(request.get("single_3mf"))))
         self.status.setText(f"Processing {len(request['provinces'])} "
                             "province(s) …")
         worker = PrintAllWorker(request)
@@ -2060,29 +2740,108 @@ class TerrainEditorTester(QMainWindow):
     def _on_printed_all(self, report) -> None:
         self._teardown_thread()
         self._set_busy(False)
-        self.status.setText(self._print_all_text(report))
+        self.printed.emit(report)
+        text = self._print_all_text(report)
+        loose = sum(self.borders.straddle_flags()) if self.borders else 0
+        if loose:
+            text += (f" {loose} seam(s) between members of a group printed "
+                     "loose: split them off on the Borders tab to fuse them.")
+        self.status.setText(text)
 
     @staticmethod
     def _print_all_text(report) -> str:
         made = [p for p in report.provinces if p.path is not None]
+        models = [g for g in report.groups if g.path is not None]
         text = (f"Processed in {report.seconds:.0f} s: {len(made)} "
                 f"province STL(s)")
         if report.bar_paths:
-            text += f" and {len(report.bar_paths)} border piece(s)"
+            text += f", {len(report.bar_paths)} border piece(s)"
+        if models:
+            text += f", {len(models)} group model(s)"
         text += "."
         big = [p.name for p in made if not p.bed_fits]
         if big:
-            text += f" Too big for the bed: {', '.join(big)}."
+            text += f" Too big for the bed as one STL: {', '.join(big)}."
         if report.bar_too_big:
             text += (f" {report.bar_too_big} border piece(s) too big for "
-                     "the bed -- add splits.")
+                     "the bed -- press Auto Split on the Borders tab.")
+        everything = report.everything
+        if everything is not None and everything.error:
+            text += f" The single 3MF FAILED: {everything.error}."
+        elif everything is not None:
+            text += (f" {everything.path.name}: {everything.plates} plates, "
+                     f"the provinces in {everything.colours} colours"
+                     + (", one of them the border bar's too." if
+                        everything.bar_shares else "."))
+            if not everything.generic:
+                text += (" Its filaments are your Bambu Studio project's: no "
+                         "Generic PLA for its printer was found here.")
+            for name, count in everything.parted.items():
+                text += (f" {name} is on {count} plates there, parted "
+                         "between its islands.")
+            if everything.too_big:
+                text += (" Still sticking out over a plate there: "
+                         f"{', '.join(everything.too_big)}.")
         for p in report.failed:
             text += f" {p.name} FAILED: {p.error}"
         if report.bar_error:
             text += f" Border bar FAILED: {report.bar_error}"
+        for group in report.groups:
+            if group.error:
+                text += f" Group {group.name} FAILED: {group.error}"
+            elif not group.bed_fits:
+                text += f" Group {group.name} is too big for the bed."
+        if models and not all(g.filaments for g in models):
+            text += (" The group models load on one filament: pick a Bambu "
+                     "Studio project with Bambu Settings … to keep a "
+                     "filament per province.")
         if report.cancelled:
             text += " Stopped before the end."
+        if report.set_aside:
+            text += (f" {len(report.set_aside)} file(s) from earlier runs "
+                     f"were not replaced: they are in {PREVIOUS_DIR}, and may "
+                     "not fit these pieces.")
         return text
+
+    def _bambu_settings(self):
+        """The Bambu Studio settings a print group borrows
+        (``print.bambu_project``), or None -- none set, none readable, or
+        neither a group nor the single 3MF to write."""
+        if not self.chk_single.isChecked() and (
+                self.borders is None or not self.borders.groups):
+            return None
+        path = _cfg("print.bambu_project")
+        if not path:
+            return None
+        try:
+            return read_project_settings(path)
+        except (OSError, ValueError) as exc:
+            log.warning(
+                "print.bambu_project not read: %s", exc)
+            return None
+
+    def choose_bambu_project(self) -> None:
+        """Ask for the Bambu Studio project print groups borrow from."""
+        start = _cfg("print.bambu_project") or self._save_dir()
+        path, _ = QFileDialog.getOpenFileName(
+            self, "A project saved in Bambu Studio", start, BAMBU_FILTER)
+        if path:
+            self.set_bambu_project(path)
+
+    def set_bambu_project(self, path) -> bool:
+        """Make ``path`` the project print groups borrow their settings
+        from, kept in this desk's settings; False if it holds none."""
+        try:
+            settings = read_project_settings(path)
+        except (OSError, ValueError) as exc:
+            self.status.setText(f"Bambu Settings not changed: {exc}")
+            return False
+        update_local("print.bambu_project", str(path))
+        printer = settings.get("printer_settings_id") or "its printer"
+        self.status.setText(
+            f"Print groups borrow {Path(path).name}'s settings: {printer}, "
+            f"{len(settings['filament_colour'])} filament(s).")
+        return True
 
     def _bar_warp(self) -> ReprojectParams:
         """The warp the bar's surface is read through: the bar's own
@@ -2105,7 +2864,11 @@ class TerrainEditorTester(QMainWindow):
                if bar.draped else
                f"flat {d:.1f} mm top -- import a DEM to drape it")
         text = (f"Border bar {w:.0f} x {h:.0f} mm, {top}, {bar.lobes} "
-                f"connector(s), in {len(bar.pieces)} piece(s) as planned.")
+                f"connector(s), in {len(bar.pieces)} piece(s) as planned")
+        if bar.groups:
+            text += (f", and the pieces fused into {len(bar.groups)} print "
+                     "group(s) (teal)")
+        text += "."
         if bar.too_big:
             text += (f" {bar.too_big} piece(s) will not fit the bed: add "
                      "splits on the Borders tab (Edit Splits).")
@@ -2136,10 +2899,12 @@ class TerrainEditorTester(QMainWindow):
             for piece, name in zip(self.bar.pieces, self.bar.file_names()):
                 piece.export(str(Path(folder) / name))
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
             return
         self.status.setText(f"Saved {len(self.bar.pieces)} border piece(s) "
                             f"to {folder}.")
+        self._update_output_button()
 
     # -- stage 2: editing connectors by hand ---------------------------------
     def connectors_editable(self) -> bool:
@@ -2168,6 +2933,7 @@ class TerrainEditorTester(QMainWindow):
         # One tool on the map at a time.
         self.btn_edit_lobes.setChecked(False)
         self.btn_edit_splits.setChecked(False)
+        self.btn_draw_bridge.setChecked(False)
         mode = str(self.mpl_toolbar.mode)
         if "pan" in mode:
             self.mpl_toolbar.pan()
@@ -2217,6 +2983,7 @@ class TerrainEditorTester(QMainWindow):
             # connector, never both.
             self.btn_edit_lobes.setChecked(False)
             self.btn_pick_pieces.setChecked(False)
+            self.btn_draw_bridge.setChecked(False)
             mode = str(self.mpl_toolbar.mode)
             if "pan" in mode:
                 self.mpl_toolbar.pan()
@@ -2245,7 +3012,8 @@ class TerrainEditorTester(QMainWindow):
         if index is not None:
             self.select_split(index)
             return
-        if self.borders.border.distance(Point(x, y)) > self._pick_distance():
+        if self.borders.corridor().distance(Point(x, y)) \
+                > self._pick_distance():
             self.status.setText("Click on the corridor to split the bar "
                                 "there.")
             return
@@ -2267,6 +3035,44 @@ class TerrainEditorTester(QMainWindow):
                 "province: it comes apart at a second split on the ring. "
                 f"{self._pieces_text()}.")
         return True
+
+    def auto_split(self) -> None:
+        """Add the splits that make every piece fit the bed, and any that
+        save a plate."""
+        if self._thread is not None or not self.splits_editable():
+            return
+        self._set_busy(True)
+        self.status.setText("Finding where to split the bar …")
+        self._launch(CallWorker(auto_split, self.borders,
+                                self._reserved_area()), self._on_auto_split)
+
+    def _reserved_area(self):
+        """The part of the bed the printer keeps for itself, or None where no
+        Bambu Studio project says."""
+        settings = self._bambu_settings()
+        if settings is None:
+            return None
+        bed = self.border_settings().bed_mm
+        return reserved_area(settings, (bed, bed))
+
+    def _on_auto_split(self, result) -> None:
+        self._teardown_thread()
+        self._set_busy(False)
+        left = (f" {result.left} piece(s) are still too big for the bed: there "
+                "is no clear place to split them. Move a connector out of the "
+                "way, or split them by hand." if result.left else "")
+        if not result.splits:
+            self.status.setText(
+                f"No splits added.{left}" if left else
+                "Every border piece fits the bed already, and one more split "
+                "would not save a plate: no splits added.")
+            return
+        saving = (f" {result.saving} of them only to save "
+                  f"{'a plate' if result.saving == 1 else 'plates'}."
+                  if result.saving else "")
+        self._commit_splits(self.borders.splits + result.splits,
+                            f"Added {len(result.splits)} split(s).{saving}"
+                            f"{left}", selected=None)
 
     def remove_split(self) -> None:
         index = self._selected_split
@@ -2297,6 +3103,154 @@ class TerrainEditorTester(QMainWindow):
         # The connectors stay; set again so the bar, report and map follow.
         self._set_lobes(self.borders.lobes, message)
 
+    # -- stage 2: bridges drawn by hand ---------------------------------------
+    def _drawing_bridges(self) -> bool:
+        return (self.btn_draw_bridge.isChecked() and self._showing_borders()
+                and self._thread is None and self.borders is not None)
+
+    def _on_bridges_toggled(self, on: bool) -> None:
+        self._bridge_points = []
+        if on:
+            # One tool on the map at a time.
+            self.btn_edit_lobes.setChecked(False)
+            self.btn_edit_splits.setChecked(False)
+            self.btn_pick_pieces.setChecked(False)
+            mode = str(self.mpl_toolbar.mode)
+            if "pan" in mode:
+                self.mpl_toolbar.pan()
+            elif "zoom" in mode:
+                self.mpl_toolbar.zoom()
+            self.status.setText(
+                "Drawing a bridge: click points from one coast across the "
+                "water to the other, then double-click the last point (or "
+                "press Enter). Click a bridge to select it, then Remove.")
+        else:
+            self._selected_bridge = None
+            self._update_border_controls()
+        if self._showing_borders() and self.borders is not None:
+            self._draw_lobes()
+
+    def bridge_near(self, x: float, y: float) -> int | None:
+        """The index of the bridge under (x, y), nearest first."""
+        if self.borders is None or not self.borders.bridges:
+            return None
+        point = Point(x, y)
+        dist, index = min(
+            ((shape if shape is not None else bridge.line).distance(point), i)
+            for i, (bridge, shape) in enumerate(zip(
+                self.borders.bridges, self.borders.bridge_shapes())))
+        return index if dist <= self._pick_distance() else None
+
+    def click_bridges(self, x: float, y: float, finish: bool = False) -> None:
+        """A click with Draw Bridge on: the first selects the bridge under
+        it, if there is one; otherwise each click adds a point to the bridge
+        being drawn.  A click back on the last point lays it down, and so
+        does ``finish`` (a double-click) anywhere.
+
+        So double-clicking the last point finishes the bridge whether or not
+        Qt counts the two clicks as a double-click: the first click already
+        lands on it.  The double-click's second half then finds no bridge
+        being drawn and does nothing, rather than starting a new one."""
+        if not self._bridge_points:
+            if finish:
+                return              # the tail of a double-click that finished
+            index = self.bridge_near(x, y)
+            if index is not None:
+                self.select_bridge(index)
+                return
+        last = self._bridge_points[-1] if self._bridge_points else None
+        on_last = last is not None and Point(last).distance(
+            Point(x, y)) <= self._pick_distance()
+        if on_last and len(self._bridge_points) >= 2:
+            finish = True
+        elif not on_last:
+            self._bridge_points.append((x, y))
+        if self._selected_bridge is not None:
+            self._selected_bridge = None
+            self._update_border_controls()
+        if finish:
+            self.finish_bridge()
+            return
+        self.status.setText(
+            f"Bridge: {len(self._bridge_points)} point(s). Double-click the "
+            "last point (or press Enter) to finish it on the far coast; Esc "
+            "lets it go.")
+        self._draw_lobes()
+
+    def finish_bridge(self) -> bool:
+        """Lay down the bridge drawn so far."""
+        points, self._bridge_points = self._bridge_points, []
+        if len(points) < 2:
+            self.status.setText("A bridge needs two points or more: one on "
+                                "each coast.")
+            self._draw_lobes()
+            return False
+        return self.add_bridge(points)
+
+    def cancel_bridge(self) -> None:
+        self._bridge_points = []
+        self.status.setText("Bridge let go.")
+        self._draw_lobes()
+
+    def add_bridge(self, points) -> bool:
+        """Lay a bridge along ``points`` (a list of (x, y)), the corridor's
+        width, as one undoable step -- or say why it cannot go there."""
+        line = LineString(points)
+        width = self.borders.settings.width_mm
+        shape, why = bridge_shape(self.borders, line, width)
+        if shape is None:
+            self.status.setText(f"No bridge added: {why}")
+            if self._showing_borders():
+                self._draw_lobes()
+            return False
+        self._commit_bridges(self.borders.bridges + [Bridge(line, width)],
+                             "Added a bridge.",
+                             selected=len(self.borders.bridges))
+        d = self.borders
+        if any(bare and piece.intersection(shape).area > 0.5 * shape.area
+               for piece, bare in zip(d.pieces(), d.bare_flags())):
+            self.status.setText(
+                "Added a bridge. Nothing holds it yet, so it is not built: "
+                "put the provinces it joins in a print group (Group …).")
+        return True
+
+    def remove_bridge(self) -> None:
+        index = self._selected_bridge
+        if index is None or self.borders is None:
+            return
+        bridges = list(self.borders.bridges)
+        del bridges[index]
+        self._commit_bridges(bridges, "Removed a bridge.", selected=None)
+
+    def select_bridge(self, index: int | None) -> None:
+        if self.borders is None or index is None \
+                or not 0 <= index < len(self.borders.bridges):
+            index = None
+        self._selected_bridge = index
+        self._update_border_controls()
+        if self._showing_borders():
+            self._draw_lobes()
+
+    def _commit_bridges(self, bridges: list, message: str,
+                        selected=_KEEP) -> None:
+        """Make ``bridges`` the bar's bridges, as one undoable step."""
+        self._lobe_undo.append(self._snapshot())
+        self._lobe_redo.clear()
+        self.borders.bridges = list(bridges)
+        if selected is not _KEEP:
+            self._selected_bridge = selected
+        self.borders.lobes_edited = True
+        self._set_lobes(self.borders.lobes, message)
+
+    def _bridges_text(self) -> str:
+        """``, N bridge(s)``, and how many no longer join anything."""
+        d = self.borders
+        if not d.bridges:
+            return ""
+        dead = sum(shape is None for shape in d.bridge_shapes())
+        return (f", {len(d.bridges)} bridge(s)"
+                + (f", {dead} joining nothing" if dead else ""))
+
     def _pieces_text(self) -> str:
         """How many pieces the bar prints in, and how many will not fit."""
         d = self.borders
@@ -2310,10 +3264,104 @@ class TerrainEditorTester(QMainWindow):
             text += f" ({', '.join(skipped)})"
         return text + (f", {big} too big" if big else ", all fit")
 
+    # -- stage 2: print groups -------------------------------------------------
+    def _ungrouped(self) -> list:
+        """The provinces in no print group yet."""
+        if self.borders is None:
+            return []
+        taken = {m for g in self.borders.groups for m in g.members}
+        return [name for name in self.borders.targets if name not in taken]
+
+    def new_group(self) -> None:
+        """Ask for a print group's name and provinces, then make it."""
+        if self.borders is None or self._thread is not None:
+            return
+        dialog = GroupDialog(self, self._ungrouped(),
+                             f"Group {len(self.borders.groups) + 1}")
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            name, members = dialog.name(), dialog.members()
+        finally:
+            dialog.deleteLater()
+        self.add_group(name, members)
+
+    def add_group(self, name: str, members) -> bool:
+        """Print ``members`` together as group ``name``, as one Undo step;
+        False, and why on the status line, if that cannot be."""
+        if self.borders is None:
+            return False
+        try:
+            groups = check_groups(
+                list(self.borders.groups) + [PrintGroup(name, tuple(members))],
+                self.borders.targets)
+        except ValueError as exc:
+            self.status.setText(f"No print group made: {exc}")
+            return False
+        made = groups[-1]
+        self._commit_groups(groups, f"Grouped {', '.join(made.members)} for "
+                                    f"printing as {made.name}.")
+        self.group_combo.setCurrentIndex(len(groups) - 1)
+        return True
+
+    def ungroup(self) -> None:
+        """Dissolve the print group shown, as one Undo step."""
+        index = self.group_combo.currentIndex()
+        if self.borders is None or not 0 <= index < len(self.borders.groups):
+            return
+        groups = list(self.borders.groups)
+        gone = groups.pop(index)
+        self._commit_groups(groups, f"Ungrouped {gone.name}.")
+
+    def _commit_groups(self, groups: list, message: str) -> None:
+        """Make ``groups`` the print groups, as one undoable step: the bar
+        and a member's pockets change with them."""
+        self._lobe_undo.append(self._snapshot())
+        self._lobe_redo.clear()
+        self.borders.groups = list(groups)
+        self.borders.lobes_edited = True
+        self._set_lobes(self.borders.lobes,
+                        f"{message} {self._groups_text().capitalize()}.")
+
+    def _refresh_group_combo(self) -> None:
+        """The combo lists the groups as they stand, keeping its place."""
+        groups = self.borders.groups if self.borders is not None else []
+        items = [f"{g.name}: {', '.join(g.members)}" for g in groups]
+        if items == [self.group_combo.itemText(i)
+                     for i in range(self.group_combo.count())]:
+            return
+        index = self.group_combo.currentIndex()
+        self.group_combo.blockSignals(True)
+        self.group_combo.clear()
+        self.group_combo.addItems(items)
+        if items:
+            self.group_combo.setCurrentIndex(min(max(index, 0),
+                                                 len(items) - 1))
+        self.group_combo.blockSignals(False)
+
+    def _groups_text(self) -> str:
+        """How the print groups stand: what is fused, what is left loose."""
+        d = self.borders
+        if d is None or not d.groups:
+            return "no groups"
+        n = len(d.groups)
+        fused = sum(len(d.group_pieces(i)) for i in range(n))
+        text = (f"{n} print group{'s' if n != 1 else ''}, {fused} "
+                f"piece{'s' if fused != 1 else ''} of bar fused in")
+        loose = sum(d.straddle_flags())
+        if loose:
+            text += (f", {loose} seam{'s' if loose != 1 else ''} between "
+                     "members still loose (orange): split them off")
+        big = [d.groups[i].name for i in d.group_too_big()]
+        if big:
+            text += f", too big for the bed: {', '.join(big)}"
+        return text
+
     def _on_edit_toggled(self, on: bool) -> None:
         if on:
             self.btn_edit_splits.setChecked(False)
             self.btn_pick_pieces.setChecked(False)
+            self.btn_draw_bridge.setChecked(False)
         if not on:
             if self._selected is not None:
                 self.select_connector(None)
@@ -2353,7 +3401,7 @@ class TerrainEditorTester(QMainWindow):
             return
         p = self.borders.settings.connector_params()
         reach = p.reach_mm * p.mpm + self._pick_distance()
-        if self.borders.border.distance(Point(x, y)) > reach:
+        if self.borders.corridor().distance(Point(x, y)) > reach:
             self.status.setText("Click beside the corridor to add a "
                                 "connector there.")
             return
@@ -2528,6 +3576,14 @@ class TerrainEditorTester(QMainWindow):
         if self._editing_splits() and event.key == "escape":
             self.select_split(None)
             return
+        if self._drawing_bridges() and event.key in ("escape", "enter"):
+            if event.key == "enter":
+                self.finish_bridge()
+            elif self._bridge_points:
+                self.cancel_bridge()
+            else:
+                self.select_bridge(None)
+            return
         if not self._editing() or self._selected is None:
             return
         key = event.key
@@ -2575,17 +3631,25 @@ class TerrainEditorTester(QMainWindow):
 
     def _snapshot(self):
         return (self.borders.lobes, self.borders.settings,
-                list(self.borders.splits), list(self.borders.removed))
+                list(self.borders.splits), list(self.borders.removed),
+                list(self.borders.groups), list(self.borders.bridges))
 
     def _restore(self, snapshot, message: str) -> None:
-        lobes, settings, splits, removed = snapshot
+        lobes, settings, splits, removed, groups, bridges = snapshot
         edited = self.borders.lobes_edited
-        self.borders.settings = settings
+        # The printer is not part of the borders' history.
+        self.borders.settings = replace(settings,
+                                        **self._printer_values())
         self.borders.splits = list(splits)
         self.borders.removed = list(removed)
+        self.borders.groups = list(groups)
+        self.borders.bridges = list(bridges)
         if self._selected_split is not None \
                 and self._selected_split >= len(splits):
             self._selected_split = None
+        if self._selected_bridge is not None \
+                and self._selected_bridge >= len(bridges):
+            self._selected_bridge = None
         for spin, value in zip(self._shape_spins(),
                                (getattr(settings, f) for f in SHAPE_FIELDS)):
             spin.blockSignals(True)
@@ -2652,6 +3716,7 @@ class TerrainEditorTester(QMainWindow):
             return
         self.canvas.setFocus()
         self._press = (event.x, event.y)
+        self._double = bool(getattr(event, "dblclick", False))
         if self._editing():
             if self._selected is not None and Point(
                     self._handle_at(self._selected)).distance(
@@ -2704,7 +3769,7 @@ class TerrainEditorTester(QMainWindow):
             x, y = event.xdata, event.ydata
         lobe, _ = place_connector(self.borders, x, y, ignore=self._drag,
                                   angle_deg=angle, scale=scale)
-        shape = lobe or lobe_at(self.borders.border, x, y,
+        shape = lobe or lobe_at(self.borders.corridor(), x, y,
                                 self.borders.settings.connector_params(),
                                 angle, scale)
         if self._drag_artist is not None:
@@ -2733,6 +3798,12 @@ class TerrainEditorTester(QMainWindow):
             return
         if (press is not None and not moved and event.button == 1
                 and event.xdata is not None and event.inaxes is self.ax
+                and self._drawing_bridges()):
+            self.click_bridges(event.xdata, event.ydata,
+                               finish=getattr(self, "_double", False))
+            return
+        if (press is not None and not moved and event.button == 1
+                and event.xdata is not None and event.inaxes is self.ax
                 and self._editing_pieces()):
             self.toggle_piece(event.xdata, event.ydata)
             return
@@ -2755,6 +3826,7 @@ class TerrainEditorTester(QMainWindow):
 
     def _on_tab(self, index: int) -> None:
         """Tab 2 shows the borders; tabs 1 and 3 the raster."""
+        self._update_output_button()     # files come and go outside the app
         self._draw_map()
 
     # -- CRS ----------------------------------------------------------------
@@ -2810,13 +3882,22 @@ class TerrainEditorTester(QMainWindow):
     def import_geotiff(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Import DEM GeoTIFF", str(Path.cwd()), GEOTIFF_FILTER)
-        if not path:
-            return
+        if path:
+            self.open_raster(path)
+
+    def open_raster(self, path, overview=None) -> bool:
+        """
+        Make the DEM at ``path`` the one in use, and say whether it opened.
+
+        ``overview``, a ``(crs, values, extent)`` a host already holds, saves
+        reading one: a tiled file with no overviews takes about a minute.
+        """
         try:
-            self._load_raster(Path(path))
+            self._load_raster(Path(path), overview)
         except Exception as exc:
+            log.exception("Could not open the GeoTIFF")
             QMessageBox.critical(self, "Could not open the GeoTIFF", str(exc))
-            return
+            return False
 
         self._invalidate()
         self._draw_map(preserve_view=False)
@@ -2824,8 +3905,9 @@ class TerrainEditorTester(QMainWindow):
             f"{self.raster_path.name}: {self.raster_shape[0]}x"
             f"{self.raster_shape[1]} @ {self.raster_res[0]:.0f} m, "
             f"{self.raster_crs}. Add a province to crop against.")
+        return True
 
-    def _load_raster(self, path: Path) -> None:
+    def _load_raster(self, path: Path, overview=None) -> None:
         """
         Read the DEM's metadata and one decimated overview — never the file.
 
@@ -2837,16 +3919,21 @@ class TerrainEditorTester(QMainWindow):
             self.raster_bounds = tuple(ds.bounds)
             self.raster_shape = (ds.width, ds.height)
             self.raster_res = ds.res
-            factor = max(ds.width / OVERVIEW_PX, ds.height / OVERVIEW_PX, 1.0)
-            shape = (max(1, int(ds.height / factor)),
-                     max(1, int(ds.width / factor)))
-            data = ds.read(1, out_shape=shape, resampling=Resampling.nearest,
-                           masked=True)
+            left, bottom, right, top = self.raster_bounds
+            extent = (left, right, bottom, top)
+            if overview is not None and CRS.from_user_input(overview[0]) == ds.crs:
+                _, values, extent = overview
+                data = np.ma.masked_invalid(values)
+            else:
+                factor = max(ds.width / OVERVIEW_PX, ds.height / OVERVIEW_PX, 1.0)
+                shape = (max(1, int(ds.height / factor)),
+                         max(1, int(ds.width / factor)))
+                data = ds.read(1, out_shape=shape, resampling=Resampling.nearest,
+                               masked=True)
         self.raster_path = path
         self._update_title()
         self.overview = data
-        left, bottom, right, top = self.raster_bounds
-        self.overview_extent = (left, right, bottom, top)
+        self.overview_extent = extent
 
     def _boundary_geom(self, crs=None):
         """The boundary dissolved to one geometry in ``crs``, buffered."""
@@ -2924,6 +4011,7 @@ class TerrainEditorTester(QMainWindow):
         Re-warping 7 GB because someone nudged the exaggeration would be absurd,
         and the cropped raster is unaffected by anything on the mesh row.
         """
+        self._output_timer.start()
         self.stl_result = None
         self.btn_save_stl.setEnabled(False)
         self.btn_build.setEnabled(self.result is not None)
@@ -3053,6 +4141,8 @@ class TerrainEditorTester(QMainWindow):
             floor_m=self.floor_spin.value(),
             max_triangles=self.tri_spin.value(),
             simplify_mm=self.simplify_spin.value(),
+            bed_mm=self.bed_spin.value(),
+            bed_margin_mm=self.bed_margin_spin.value(),
             buffer_mm=self.buf_spin.value(),
             # The cropped raster is in whatever CRS the raster stage produced,
             # which may deliberately be the DEM's own; the guard belongs to the
@@ -3090,7 +4180,8 @@ class TerrainEditorTester(QMainWindow):
         self._launch(MeshWorker(self.result.path, boundary, str(out_path),
                                 self._terrain_params(), lobes,
                                 self.borders.settings.connector_params()
-                                if lobes else None), self._on_meshed)
+                                if lobes else None, self.work_crs),
+                     self._on_meshed)
 
     def _on_meshed(self, result) -> None:
         self.stl_result = result
@@ -3163,7 +4254,8 @@ class TerrainEditorTester(QMainWindow):
     def _bar_colours(self):
         """Per-vertex colours for the bar: grey, and red on each piece too
         big for the bed -- or None (all grey) when every piece fits."""
-        return bar_vertex_colours(self.bar, BAR_COLOUR, TOO_BIG_BAR_COLOUR)
+        return bar_vertex_colours(self.bar, BAR_COLOUR, TOO_BIG_BAR_COLOUR,
+                                  GROUP_BAR_COLOUR)
 
     def _show_meshes(self, title: str, meshes) -> None:
         """Draw several meshes; ``None`` colours means the flat bar grey."""
@@ -3215,15 +4307,19 @@ class TerrainEditorTester(QMainWindow):
             shutil.copyfile(self.stl_result.frame_path,
                             target.with_suffix(".frame.json"))
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
             return
         self.status.setText(
             f"Saved {self.stl_result.triangles:,} triangles to {target.name}, "
             f"with its frame in {target.with_suffix('.frame.json').name}.")
+        self._update_output_button()
 
     def _on_failed(self, message: str) -> None:
         self._teardown_thread()
         self._set_busy(False)
+        if self.borders is None:            # or it goes on saying "Simplifying"
+            self.border_report.setText(self._regions_text())
         QMessageBox.critical(self, "Run failed", message)
         self.status.setText(f"Run failed: {message}")
 
@@ -3243,7 +4339,9 @@ class TerrainEditorTester(QMainWindow):
         # underneath, so unlocking a group gives back what it had.
         for group in self._groups():
             group.setEnabled(not busy)
-        if not busy:      # re-apply the preconditions the blanket enable ignored
+        if busy:
+            self.state_changed.emit()
+        else:             # re-apply the preconditions the blanket enable ignored
             self.btn_run.setEnabled(
                 self.raster_path is not None and self.boundary is not None)
             self.btn_save.setEnabled(self.result is not None)
@@ -3308,7 +4406,7 @@ class TerrainEditorTester(QMainWindow):
         if cropped:
             frame = self.target_crs() if self.needs_warp() else self.raster_crs
         else:
-            frame = self.raster_crs or CRS.from_user_input(EPSG_WORKING)
+            frame = self.raster_crs or CRS.from_user_input(self.work_crs)
         view = self._keep_view(frame, preserve_view)
         self._drop_colorbar()
         vmin, vmax = self._colour_limits()
@@ -3365,18 +4463,19 @@ class TerrainEditorTester(QMainWindow):
         if key not in self._outline_cache:
             self._outline_cache[key] = (
                 geom if CRS.from_user_input(crs) == CRS.from_user_input(
-                    EPSG_WORKING)
-                else gpd.GeoSeries([geom], crs=EPSG_WORKING).to_crs(crs).iloc[0])
+                    self.work_crs)
+                else gpd.GeoSeries([geom],
+                                   crs=self.work_crs).to_crs(crs).iloc[0])
         return self._outline_cache[key]
 
     def _draw_borders(self, preserve_view: bool = True) -> None:
         """Tab 2: the borders as defined, or the regions as imported until
-        they are -- both in crs.working.
+        they are -- both in work_crs.
 
         ``preserve_view`` keeps the map where it is -- a connector edit is
         made zoomed in, and must not throw the map back to full extent.
         """
-        frame = EPSG_WORKING
+        frame = self.work_crs
         view = self._keep_view(frame, preserve_view)
         self._drop_colorbar()
         ax = self.ax
@@ -3387,17 +4486,19 @@ class TerrainEditorTester(QMainWindow):
         if d is None:
             self._clear_ax(ax, f"As imported — {len(self.targets)} to print, "
                                f"{len(self.surrounding)} surrounding")
+            land = self._draw_background()
             for geom in self.surrounding.values():
-                self._fill(ax, geom, SURROUND_COLOUR)
+                self._fill(ax, geom, SURROUND_COLOUR, alpha=land)
             for geom in self.targets.values():
-                self._fill(ax, geom, KEEP_COLOUR)
+                self._fill(ax, geom, KEEP_COLOUR, alpha=land)
         else:
             self._clear_ax(ax, self._borders_title())
+            land = self._draw_background()
             for name, geom in d.simplified.items():
                 if name not in d.targets:
-                    self._fill(ax, geom, SURROUND_COLOUR)
+                    self._fill(ax, geom, SURROUND_COLOUR, alpha=land)
             for geom in d.targets.values():
-                self._fill(ax, geom, KEEP_COLOUR)
+                self._fill(ax, geom, KEEP_COLOUR, alpha=land)
             if d.border is not None:
                 self._fill(ax, d.border, CORRIDOR_COLOUR, alpha=0.85)
             self._lobe_artists = self._lobe_layer()
@@ -3426,6 +4527,30 @@ class TerrainEditorTester(QMainWindow):
         """
         d, ax = self.borders, self.ax
         drawn = []
+        # The bridges, slate like the corridor they join; one that no longer
+        # joins anything dashed red along the line drawn.
+        for i, (bridge, shape) in enumerate(zip(d.bridges,
+                                                d.bridge_shapes())):
+            picked = i == self._selected_bridge
+            if shape is None:
+                xs, ys = bridge.line.xy
+                drawn += ax.plot(xs, ys, linewidth=1.6, linestyle="--",
+                                 zorder=9, color=PICKED_COLOUR if picked
+                                 else REFUSED_COLOUR,
+                                 scalex=False, scaley=False)
+                continue
+            for patch in self._fill(ax, shape, CORRIDOR_COLOUR, alpha=0.85,
+                                    edge=PICKED_COLOUR if picked else None,
+                                    extent=False):
+                patch.set_zorder(1.1)
+                if picked:
+                    patch.set_linewidth(2.0)
+                drawn.append(patch)
+        if self._bridge_points:
+            xs, ys = zip(*self._bridge_points)
+            drawn += ax.plot(xs, ys, "o-", linewidth=1.6, markersize=4,
+                             zorder=10, color=DRAG_COLOUR,
+                             scalex=False, scaley=False)
         if d.lobes:
             # One artist for the lot: a connector is a plain quadrilateral,
             # and 240 patches added one by one were most of an edit's cost.
@@ -3452,6 +4577,29 @@ class TerrainEditorTester(QMainWindow):
                     patch.set_zorder(1.2)
                     patch.set_linestyle("--")
                     drawn.append(patch)
+        if d.groups:
+            # A group's members pale teal, its fused pieces dark teal, and a
+            # members' seam still in a loose piece edged orange: split it.
+            for member in (m for g in d.groups for m in g.members):
+                for patch in self._fill(ax, d.targets.get(member),
+                                        GROUP_LAND_COLOUR, extent=False):
+                    patch.set_zorder(1.05)
+                    drawn.append(patch)
+            for piece, group, gone in zip(pieces, d.group_flags(),
+                                          d.removed_flags()):
+                if group is not None and not gone:
+                    for patch in self._fill(ax, piece, GROUP_COLOUR,
+                                            alpha=0.9, extent=False):
+                        patch.set_zorder(1.2)
+                        drawn.append(patch)
+            for piece, loose in zip(pieces, d.straddle_flags()):
+                if loose:
+                    for patch in self._fill(ax, piece, "none",
+                                            edge=STRADDLE_COLOUR,
+                                            extent=False):
+                        patch.set_zorder(1.3)
+                        patch.set_linewidth(2.0)
+                        drawn.append(patch)
         for i in d.too_big():
             for patch in self._fill(ax, pieces[i], TOO_BIG_COLOUR,
                                     alpha=0.9, extent=False):
@@ -3553,15 +4701,20 @@ class TerrainEditorTester(QMainWindow):
         return data[::step, ::step], step
 
     # -- save ---------------------------------------------------------------
-    @staticmethod
-    def _save_dir() -> str:
-        """Where every save dialog starts: ``paths.stl`` (Data/STL), made if
-        it is not there yet."""
+    def _save_dir(self=None) -> str:
+        """Where every save dialog starts: a host's folder, or else
+        ``paths.stl`` (Data/STL), made if it is not there yet."""
+        folder = self._output_dir if self is not None else None
         try:
-            DEFAULT_SAVE_DIR.mkdir(parents=True, exist_ok=True)
-            return str(DEFAULT_SAVE_DIR)
+            folder = folder or DEFAULT_SAVE_DIR
+            folder.mkdir(parents=True, exist_ok=True)
+            return str(folder)
         except OSError:
             return str(Path.cwd())
+
+    def _borders_dir(self) -> str:
+        """Where Save Borders and Load Borders start."""
+        return str(self._saved_borders_dir or self._save_dir())
 
     def _stem(self) -> str:
         return self.boundary_path.stem if self.boundary_path else "terrain"
@@ -3579,6 +4732,7 @@ class TerrainEditorTester(QMainWindow):
             # raster is exactly the one just inspected.
             shutil.copyfile(self.result.path, path)
         except Exception as exc:
+            log.exception("Save failed")
             QMessageBox.critical(self, "Save failed", str(exc))
             return
         self.status.setText(
@@ -3586,12 +4740,14 @@ class TerrainEditorTester(QMainWindow):
             f"{Path(path).name}.")
 
     def _wire_saved_settings(self) -> None:
-        """Write each Borders control back to its key as it is turned.
+        """Write each kept control back to its key as it is turned.
 
         Wired after the controls took their saved values, so building the
         window is not mistaken for somebody choosing them.
         """
-        for key, control in SAVED_BORDER_SETTINGS + SAVED_TERRAIN_SETTINGS:
+        printer = tuple(row[1:] for row in SAVED_PRINTER_SETTINGS)
+        for key, control in (SAVED_BORDER_SETTINGS + SAVED_TERRAIN_SETTINGS
+                             + printer):
             widget = getattr(self, control)
             signal = (widget.toggled if isinstance(widget, QCheckBox)
                       else widget.valueChanged)
@@ -3616,6 +4772,7 @@ class TerrainEditorTester(QMainWindow):
     def closeEvent(self, event) -> None:
         # A box turned in the last half second has not been written yet.
         self._settings_timer.stop()
+        self._output_timer.stop()
         self._write_settings()
         self._teardown_thread()
         shutil.rmtree(self._tempdir, ignore_errors=True)
@@ -3623,7 +4780,9 @@ class TerrainEditorTester(QMainWindow):
 
 
 def main() -> int:
+    start_logging("terrain_editor")
     app = QApplication(sys.argv)
+    set_app_icon(app)
     vispy.use(app="pyside6")          # before the window builds its scene
     window = TerrainEditorTester()
     window.show()

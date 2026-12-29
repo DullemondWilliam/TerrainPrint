@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "terrainprint"
-version = "0.1.0"
+version = "0.2.0"
 description = "Turn Canadian province boundaries and a national DEM into STL pieces that print and fit together as a relief map"
 readme = "README.md"
 requires-python = ">=3.15,<3.16"
@@ -46,6 +46,7 @@ dependencies = [
     "scipy>=1.18.0",
     "pandas>=3.1.0",
     "matplotlib>=3.11.0",
+    "pillow>=13.0.0",
     "PySide6>=6.12.1",
     "vispy>=0.17.0",
 ]

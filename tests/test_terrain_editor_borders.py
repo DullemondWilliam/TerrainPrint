@@ -33,13 +33,13 @@ from lib import LIB_border_connectors as BC
 from lib import LIB_border_plan as BP
 from lib import LIB_connector_rules as CR
 from lib.LIB_border_connectors import lobe_at
-from lib.LIB_project_config import get as cfg
+from lib.LIB_project_config import get as cfg, shipped
 
 pytestmark = pytest.mark.usefixtures("qapp")
 
 WORK = "EPSG:3347"
 KM = 1000.0
-SCALE = cfg("print.scale")
+SCALE = shipped("print.scale")   # the suite runs on the shipped settings
 MPM = SCALE / 1000.0
 
 # Two printed provinces side by side, a surrounding region across the top of
@@ -146,6 +146,38 @@ class TestDefineBorders:
         assert fixed_m2 == pytest.approx(sliver.area)
         assert simplified["A"].equals(A)                # A held it, A keeps it
         assert simplified["A"].intersection(simplified["B"]).area             == pytest.approx(0.0, abs=1.0)
+
+    def test_an_overlap_is_measured_on_land_alone(self):
+        """
+        Two shapes that share land in one place and only touch in another
+        intersect in a polygon and a line. An overlay on that mix threw a
+        TopologyException on a real project, cleaned provinces beside raw ones.
+        """
+        seen = []
+
+        class Original:
+            def __init__(self, geom):
+                self.geom = geom
+
+            def intersection(self, other):
+                seen.append(other.geom_type)
+                return self.geom.intersection(other)
+
+        left = box(0, 0, 10, 10)
+        right = box(9, 0, 20, 5).union(box(10, 5, 20, 10))     # overlaps, then touches
+        assert left.intersection(right).geom_type == "GeometryCollection"
+        simplified = {"A": left, "B": right}
+        BP._resolve_overlaps(simplified, ["A", "B"],
+                             {"A": Original(left), "B": Original(right)})
+        assert seen and set(seen) <= {"Polygon", "MultiPolygon"}
+        assert simplified["A"].intersection(simplified["B"]).area             == pytest.approx(0.0, abs=1e-6)
+
+    def test_shapes_that_only_touch_are_left_alone(self):
+        left, right = box(0, 0, 10, 10), box(10, 0, 20, 10)
+        simplified = {"A": left, "B": right}
+        assert BP._resolve_overlaps(simplified, ["A", "B"],
+                                    {"A": left, "B": right}) == 0.0
+        assert simplified["A"].equals(left) and simplified["B"].equals(right)
 
     def test_carved_targets_are_disjoint(self, defined):
         a, b = defined.targets["A"], defined.targets["B"]
@@ -1080,6 +1112,38 @@ class TestTooBigIsRed:
         window = self._window(tmp_path, defined, small_bed=True)
         assert window.borders.too_big() == [0]
         assert self._faces(window, U.TOO_BIG_COLOUR)
+
+    def test_a_smaller_bed_reddens_a_defined_bar(self, tmp_path, defined, bar):
+        """Turned on the Import tab, with nothing defined again; and Undo,
+        which is for the borders, does not bring the old bed back."""
+        window = self._window(tmp_path, defined)
+        window.btn_edit_splits.setChecked(True)
+        window.add_split(*_split_near(window.borders, *FRONTIER_WEST)[1])
+        window.apply_bar(bar)
+        before, lobes = window.borders, list(window.borders.lobes)
+        window.bed_margin_spin.setValue(45.0)
+        window.bed_spin.setValue(100.0)
+        assert window.borders is before and window.borders.lobes == lobes
+        assert window.borders.too_big()
+        assert self._faces(window, U.TOO_BIG_COLOUR)
+        assert "too big" in window.lbl_pieces.text()
+        assert window.bar is None
+        window.undo_connectors()
+        assert window.borders.splits == []
+        assert window.borders.settings.bed_mm == 100.0
+        window.bed_spin.setValue(256.0)
+        assert window.borders.too_big() == []
+        assert not self._faces(window, U.TOO_BIG_COLOUR)
+
+    def test_a_wider_nozzle_faults_a_thin_neck(self, tmp_path, defined):
+        window = self._window(tmp_path, defined)
+        window.select_connector(0)
+        assert window.pose_selected(window.connector_pose(0)[2], 0.6, "")
+        assert "thin" not in window.borders.faults()
+        window.nozzle_spin.setValue(0.8)
+        assert "thin" in window.borders.faults()
+        window.nozzle_spin.setValue(0.4)
+        assert "thin" not in window.borders.faults()
 
     def test_splitting_it_to_fit_takes_the_red_away(self, tmp_path, defined):
         window = self._window(tmp_path, defined, small_bed=True)

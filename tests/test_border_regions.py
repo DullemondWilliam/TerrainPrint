@@ -10,9 +10,11 @@ Run with:  ./.venv/Scripts/python.exe -m pytest tests/test_border_regions.py -v
 """
 
 import pytest
-from shapely.geometry import box
+from shapely import make_valid
+from shapely.geometry import Polygon, box
 
-from lib.LIB_border_regions import bridge_gaps, build_border_regions
+from lib.LIB_border_regions import (_ensure_valid, bridge_gaps,
+                                    build_border_regions)
 
 KM = 1000.0
 #: A core, and a surrounding region north of it a ``gap`` away.
@@ -30,6 +32,16 @@ def _touching(regions, core=CORE):
     if regions.border is None:
         return 0.0
     return north_edge.intersection(regions.border.buffer(1.0)).length
+
+
+class TestRepair:
+
+    def test_a_multipolygon_inside_a_collection_keeps_its_land(self):
+        # A bowtie with a spike: make_valid nests the two lobes as a MultiPolygon
+        # beside a stray line, one level down inside a GeometryCollection.
+        spiked = Polygon([(0, 0), (4, 4), (4, 0), (0, 4), (0, 0), (-3, 0), (0, 0)])
+        assert make_valid(spiked).geom_type == "GeometryCollection"
+        assert _ensure_valid(spiked).area == pytest.approx(8.0)
 
 
 class TestBridgeGaps:

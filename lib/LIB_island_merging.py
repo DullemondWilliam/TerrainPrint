@@ -30,7 +30,9 @@ def _polygons(geom) -> list:
         return []
     if geom.geom_type == "Polygon":
         return [geom]
-    return [g for g in geom.geoms if g.geom_type == "Polygon"]
+    if geom.geom_type in ("MultiPolygon", "GeometryCollection"):
+        return [p for g in geom.geoms for p in _polygons(g)]
+    return []
 
 
 def _valid(geom):

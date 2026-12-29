@@ -5,6 +5,7 @@
     "coast_tol_mm": 0.3,
     "connectors": true,
     "enclave_mm2": 5.0,
+    "gap_fill_mm": 1.6,
     "height_clearance_mm": 0.0,
     "internal_tol_mm": 0.5,
     "lobe_depth_mm": 3.0,
@@ -41,12 +42,14 @@
     "stl": "Data/STL"
   },
   "print": {
+    "bambu_project": "",
     "bed_margin_mm": 10.0,
     "bed_mm": 256.0,
     "border_res_m": 1000.0,
     "border_thickness_mm": 2.0,
     "dovetail_mm": 1.0,
-    "scale": 8000000
+    "scale": 8000000,
+    "single_3mf": false
   },
   "seam": {
     "max_deviation_mm": 1.5,

@@ -73,7 +73,7 @@ docker run --rm terrainprint-test
 | `Data/JSonProvinces-Cleaned/` | Provinces after the island editor: where you save to. |
 | `Data/Canada120m-Orig/Canada120m.tif` | The national DEM, 120 m pixels, in EPSG:3979. |
 | `Data/Canada120m-3347/Canada120m_3347.tif` | The same DEM already in the print CRS (EPSG:3347). |
-| `Data/Border/` | Saved borders: the corridor, trimmed provinces, connectors, splits. |
+| `Data/Border/` | Saved borders: the corridor, trimmed provinces, connectors, splits, bridges, print groups. |
 | `Data/STL/` | Where the STLs are written. |
 
 The US states in `JSon-Provinces-Orig` (`US_*.geojson`) are there as
@@ -160,7 +160,88 @@ Start both editors from the project folder:
 .\.venv\Scripts\python.exe UI_terrain_editor.py
 ```
 
-Both windows work the same way:
+To keep a whole map in one place, start `UI_terrainprint.py` instead of the two
+editors. It opens on a list of your projects, showing how many provinces
+each has, how many are cleaned, its GeoTIFF, whether its STLs are up to date and
+when it last changed. Double-click
+one to open it, press **New Project …** to make one in `Projects/`, or press
+**Open Folder …** to use a folder anywhere else, which then stays on the list.
+**Close Project** returns to the list.
+
+The bar along the top of a project takes you through the work in four phases:
+**1 · Inputs**, **2 · Clean Up**, **3 · Borders** and **4 · STLs**. **Next**
+(Ctrl+PgDown) goes on and **Back** (Ctrl+PgUp) returns; a phase's own button
+(Ctrl+1 to Ctrl+4) goes straight to it. You can always go back. You can go on only
+when nothing is wrong, and the bar says what to put right; point at it for the
+whole list. **Build STLs** and the **3 · STL** tab wait for the same.
+
+| Phase | What stops you |
+|---|---|
+| Inputs | No provinces or no GeoTIFF, a file that is missing or will not read, a province the GeoTIFF does not cover |
+| Clean Up | A cleaned file that will not read. A province not cleaned yet is pointed out, but does not stop you |
+| Borders | No borders defined, a province or the print scale changed since they were, a connector in red, a border piece or print group too big for the bed |
+
+In a project, choose the province files, the surrounding regions and the GeoTIFF.
+Select a province and press **Clean Up** to work on it in the island editor. **Save & Return** saves and comes back, and **Discard & Return** comes back without
+your unsaved edits. Either way the project shows the land removed and
+added against the original. Cleaned files are saved in `cleaned/` inside the
+project folder, and the input files are never changed. To start from provinces
+you have already cleaned, copy them into `cleaned/` under the same file names.
+
+**Projection** in the Print box sets the map projection the project is worked and
+printed in: Canada (EPSG:3347) or Norway (EPSG:25833). Set it before anything
+else. Another country's projection prints the map turned and off its scale. Each
+project keeps its own, and cleaned provinces survive a change. Saved borders are
+carried over, but define them again to get their widths exact. For another
+country, close the project and add a line such as `"crs": "EPSG:3035"` to its
+`project.json`; it has to be a projection in metres.
+
+**Print scale** in the Print box sets the scale the project prints at. It is saved
+with the project, each project keeps its own, and both editors use it. Changing it
+in the island editor changes the project's as well. **Real Size** (Ctrl+R) zooms
+the map so that 1 mm on screen is 1 mm on the print. If the screen has not been
+measured, it opens the screen ruler first (see
+[Measure your screen](#4-measure-your-screen-optional)). Saved borders keep
+the scale they were made at. After a scale change the terrain page says so, and
+you define the borders again to use the new scale.
+
+**Build STLs** opens the whole project in the terrain editor, with its three tabs
+as described below. It reads each province's cleaned file, or its source if it
+has none, so there is nothing to import. **Process All** writes to `stl/` without
+asking where, and **Back to Project** saves the borders, connectors and splits in
+`borders/`, ready for next time. If a province changes after that, the borders stay
+in use and the page names what changed. Press **Reload Provinces** when you want
+the new shape. The borders are defined again on it, and your connectors, splits,
+removed pieces, bridges and print groups are put back:
+
+- A connector you placed, turned or resized follows its border if that moved a
+  little (up to two corridor widths). If it no longer fits, it stays, in red:
+  move, turn, resize or delete it before you build.
+- A connector Define placed is replaced if it no longer fits. One you deleted
+  stays deleted.
+- A split, removed piece, bridge or group that no longer means anything is
+  dropped, and the status line says how many were.
+
+Borders saved before this was added do not record who placed each connector, so
+all of theirs count as yours. Only **Reload Provinces** does this: changing a
+border setting and pressing **Define Borders** still starts the connectors afresh.
+
+**What you changed.** Saved borders also keep where Define put each connector, so
+your changes can be used to improve the defaults. To see them for every project:
+
+```powershell
+.\.venv\Scripts\python.exe -m lib.LIB_connector_overrides
+```
+
+It lists the border settings you changed, how many connectors you kept,
+adjusted, removed and added, and how those places differ: how near a junction,
+the bar's open end or the next connector, and how much the edge bends. It changes
+nothing and sends nothing anywhere. Name project folders after the command to
+review only those. Borders saved before this was added have no record to compare
+with: **Reload Provinces** starts one, working out as well as it can where
+Define's connectors were.
+
+The two editors work the same way:
 
 - Every button has a keyboard shortcut, named at the end of its tooltip. A key
   works only when its button is enabled.
@@ -190,6 +271,10 @@ operating system's guess, **c** recalibrates from the ruler view, and **q** or
 
 Calibrations are kept per monitor. Changing a monitor's resolution needs a new
 one.
+
+You don't have to start it yourself. Pressing **Real Size** on a monitor that
+has not been measured opens the ruler. Measure the screen with the ruler on the
+same monitor as the editor, close it, and the map zooms to real size.
 
 ---
 
@@ -296,6 +381,12 @@ the latest result of the tab you're on.
 - **Add Surrounding …** (Ctrl+Shift+P) adds regions that shape the borders but
   are never printed, such as the US states along the frontier.
 - **Remove** (Shift+Del) takes a region out of the list.
+- **Printer** is what you print on. **Bed width** and **Margin** (kept clear
+  along each edge) decide which pieces of the border bar are too big and drawn
+  red. The bed is taken as square, so enter the shorter side of one that is
+  not. **Nozzle** sets the thinnest connector neck allowed. They are kept for
+  every project on this computer, and changing one leaves your borders as they
+  are.
 
 ### Tab 2 · Borders
 
@@ -311,11 +402,16 @@ dropped.*
 1. **Set the borders up.** These are the tolerances for coastlines and for
    shared borders, the seam clean-up, the corridor **Width**, **Enclaves** (bits
    of province cut off by the corridor that are smaller than this go into the
-   bar instead of printing loose), and **Bridge** (how wide a gap between a
-   province and a surrounding region the corridor will close).
+   bar instead of printing loose), **Bridge** (how wide a gap between a
+   province and a surrounding region the corridor will close), and **Fill gaps**
+   (inlets in the bar narrower than this are filled, so a bar that meets a
+   broken coast prints solid; 0 leaves them open).
 2. **Define** (D) simplifies every outline together, carves the corridor and
-   places the connectors. The report underneath says what it changed and what
-   it dropped.
+   places the connectors. One that does not fit its place is slid along the
+   edge to the nearest place it does, up to half the **Spacing** either way;
+   if there is none, it is turned (up to 45°), and then made smaller (down to
+   0.6). One there is still no room for is dropped. The report underneath says
+   what it changed and what it dropped.
 3. **Shape the connectors.** **Place** turns connectors on or off. **Spacing**,
    **Height**, **Depth**, **Width** and **Ratio** set their size, and
    **Clearance** and **Height clear.** set how loosely they fit their pockets.
@@ -332,14 +428,66 @@ dropped.*
    A connector that breaks a rule (it reaches two provinces, runs out of its
    province, or crowds another) turns **red**. It stays until you fix it, and
    nothing is built while one is red.
-5. **Plan the splits.** The bar is usually longer than the print bed. With
-   **Edit Splits** (X) on, click across the corridor to cut it there; select a
-   split and press **Remove** (Backspace) to take it away. A piece that will not
-   fit the bed at any angle is drawn red. **Pieces** lets you click a piece of
-   bar to leave it out of the build.
-6. **Save …** (Ctrl+B) writes the borders, connectors and splits to a folder such
-   as `Data/Border`. **Load …** (Ctrl+L) reads them back so you can carry on
-   later. Import the same provinces first.
+5. **Plan the splits.** The bar is usually longer than the print bed. **Auto
+   Split** (Shift+X) adds the fewest splits it can find that make every piece fit,
+   clear of the connectors and junctions, and never leaves a piece without a
+   connector. It keeps the splits you already have, and one Undo takes its own
+   away. To place them yourself, or change what it did, turn on **Edit Splits** (X)
+   and click across the corridor to cut it there; select a split and press
+   **Remove** (Backspace) to take it away. A piece that will not fit the bed at any
+   angle is drawn red. **Pieces** lets you click a piece of bar to leave it out of
+   the build.
+6. **Group small provinces (optional).** Some provinces are too small to
+   print well on their own, and the bar pieces between them are smaller still.
+   Nova Scotia, New Brunswick and PEI are an example. Under **Print groups**,
+   **Group …** (G) asks for a name and the provinces to print together. Process
+   All then writes them as one multi-colour model, with each province on its
+   own filament:
+   - Every piece of bar that runs only along the group's provinces, or along
+     regions that aren't printed (like Maine), is **fused** in with them. It
+     has no connectors, the provinces get no pockets for it, and it prints on
+     one more filament of its own. The map draws the group's provinces pale
+     teal and the fused pieces dark teal.
+   - Where the group meets a province outside it (New Brunswick and Québec),
+     the bar stays a loose piece with dovetails, as usual. So **split the bar
+     where the group's border meets that province's**. A loose piece that
+     still holds a seam between two of the group's provinces is edged
+     **orange** until you do.
+
+   **Ungroup** (U) dissolves the group shown. **Bambu Settings …**
+   (Ctrl+Shift+E) picks a project you have saved in Bambu Studio: see
+   [Process All](#process-all).
+   To work from a sketch or a plan, use **Import …** (I) under
+   **Background**: the picture goes behind this map, with the land see-through
+   over it. A world file beside it (`plan.pgw` for `plan.png`, in metres of
+   the project's projection) places it exactly. Any other picture is fitted round the provinces;
+   line it up with **Size**, **Right** and **Up**. **Show** (H) hides it, and
+   the project remembers it. It is never built.
+7. **Bridge islands (optional).** An island has no border with anything, so
+   nothing holds it to the rest of the print. Under **Bridges**, turn on
+   **Draw Bridge** (W). Click a point on the island, click across the water
+   (add more points to go round a headland), and click on the other coast.
+   Then double-click that last point (clicking it once more is enough), or
+   press Enter. Esc lets a half-drawn bridge go.
+   - The bridge is the corridor's width and stops at both coasts. It becomes
+     a piece of the bar like any other: you can split it, and the map draws
+     it slate.
+   - In a print group it is **fused**, like the seams. PEI is held to New
+     Brunswick across the Confederation Bridge's strait (about 13 km) and to
+     Nova Scotia across the Wood Islands ferry route (about 22 km).
+   - Outside a group nothing holds it: its ends are too narrow for a
+     connector's pocket. It is drawn pale and not built, so put the
+     provinces it joins in a print group.
+   - A bridge must start and end on printed provinces, or on the corridor,
+     and cross one stretch of water. If it crosses land on the way, draw one
+     bridge for each stretch.
+
+   Click a bridge to select it; **Remove** (Shift+W) takes it away. Defining
+   the borders again keeps the bridges, as long as each still reaches land.
+   Over the sea the bridge's top sits at the base height.
+8. **Save …** (Ctrl+B) writes the borders, connectors, splits, bridges and
+   print groups to a folder such as `Data/Border`. **Load …** (Ctrl+L) reads them back so you
+   can carry on later. Import the same provinces first.
 
 Every edit on this tab can be undone (**Undo** Ctrl+Z, **Redo** Ctrl+Shift+Z).
 
@@ -347,7 +495,7 @@ Every edit on this tab can be undone (**Undo** Ctrl+Z, **Redo** Ctrl+Shift+Z).
 
 Pick a province under **Province**, then:
 
-1. **Warp and crop.** Keep **CRS** at EPSG:3347, the print CRS: terrain cropped
+1. **Warp and crop.** Keep **CRS** at the project's projection: terrain cropped
    in any other CRS will not line up with the borders, and pocketing is refused.
    With **Auto** ticked, **Res** is set to the finest resolution whose STL stays
    under the triangle limit. **Resample** `max` keeps mountain tops when the DEM
@@ -369,14 +517,86 @@ Pick a province under **Province**, then:
 
 **Process All …** (Ctrl+E), in the **Everything** group, does all of tab 3 for
 every province and the border bar in one run, into one folder. It asks before
-writing over files, and a province that fails is reported while the rest carry
+replacing files, and a province that fails is reported while the rest carry
 on.
 
-It writes:
+The last run's pieces are moved into `previous_run/` inside that folder, and each
+is deleted once its replacement is written. If a piece fails, or you stop the
+run, its old version stays in `previous_run/`. It may not fit the new pieces, so
+don't print the two together.
+
+**Open Output Folder** (Ctrl+Shift+O), under it, shows that folder in your file
+browser. It is available whenever there are pieces there, including ones built
+before you opened the project.
+
+### One 3MF for the whole map
+
+Tick **Also one 3MF** under **Process All** and the run also writes
+`everything.3mf`, a Bambu Studio project of the whole map:
+
+- each province is on its own plate, turned to fit if it has to be;
+- a province too big for the bed goes on several plates, parted between its
+  islands. The islands on a plate keep their places relative to each other. Land
+  is never cut, so a single island bigger than the bed still sticks out, and the
+  run says so. The province's STL stays in one piece;
+- a print group is one model, so its provinces share a plate;
+- the loose border pieces are packed onto the last plates, each lying in the
+  open space of the others.
+
+The provinces are coloured as a map is: no two that share a border match. Four
+colours are enough for any map. The file has five filaments, all Bambu Studio's
+**Generic PLA**: up to four for the provinces, and the darkest for the border
+bar. The printer and the print settings come from the project you picked with
+**Bambu Settings …** on the Borders tab, which this needs, and so do the colours,
+as far as it has them. If two of the filaments used are the same colour, distinct
+colours are set on them. Generic PLA is read from the Bambu Studio on your
+computer; if it has none for that printer, the project's own filaments are used
+and the status line says so.
+
+If anything fails to build, the file is not written, so it is never missing a
+piece.
+
+### Are the STLs still good?
+
+Process All notes beside the pieces what they were built from. The **STLs** box on
+the project page and on tab 3 compares that with the project as it is now:
+
+| It says | Meaning |
+|---|---|
+| ○ Not built | There are no STLs. |
+| ● Up to date | Process All would build the same pieces again. |
+| ⚠ Out of date | Something they were built from has changed. It says what. |
+| ⚠ Incomplete | A piece failed, is missing, or the run was stopped. |
+| ? Not known | They were built before TerrainPrint kept this note. Process All again to start it. |
+
+Point at it for the whole list of changes. Settings that do not alter a piece, such
+as the bed, the nozzle or the filaments, never make it out of date. Exag, Base and
+Floor start from the settings files each time a project is opened, so STLs built with
+other values read as out of date then.
+
+### What Process All writes
+
 
 - `<province>.stl` with `<province>.frame.json` beside it, for each province;
 - `border_<province>_01.stl`, `_02` … for the bar's pieces, each named after the
-  province it runs along most.
+  province it runs along most;
+- `group_<name>.3mf` for each print group: its provinces and the bar pieces
+  fused into them, as one object with a part per province plus one for the
+  bar. A province in a group gets no `<province>.stl` of its own, so nothing is
+  printed twice.
+
+Bambu Studio keeps a filament per part only in a file that carries a full set
+of its own settings. So a group's 3MF copies them from a project you saved in
+Bambu Studio, which you pick with **Bambu Settings …** on the Borders tab. The
+project needs as many filaments as your biggest group has provinces, plus one
+for the bar. The group's colours are set on those filaments, and you can change
+them in Bambu Studio. Without a project the group still loads, with every part
+on the first filament.
+
+Each province is meshed from its pixel centres, so along a straight edge it
+stops half a pixel short of the bar. A fused piece therefore reaches a little
+way under the provinces beside it (half the coarsest crop pixel, plus 0.05 mm,
+and at least 0.1 mm), so the seam cannot open.
 
 The `.frame.json` sidecar records the settings the piece was built with. A piece
 built under different map-wide settings (scale, exaggeration, base, floor,
@@ -402,26 +622,30 @@ Most settings are on screen. A few are only in the files: edit
 | Setting | Default | What it is |
 |---|---|---|
 | `print.scale` | 8000000 | The map scale, 1 : this. |
-| `print.bed_mm` | 256 | Your printer's bed size. |
-| `print.bed_margin_mm` | 10 | Kept clear on each side of the bed. |
 | `print.border_thickness_mm` | 2.0 | The border bar's minimum height. |
 | `print.dovetail_mm` | 1.0 | The connector layer's height, and the pocket depth. |
 | `print.border_res_m` | 1000 | The DEM resolution the bar's top is draped at. |
-| `seam.nozzle_mm` | 0.4 | Your nozzle width: the shortest run worth printing. |
+| `print.bambu_project` | (none) | The Bambu Studio project print groups copy their printer and filaments from (**Bambu Settings …**). |
+| `print.single_3mf` | false | Whether Process All also writes the whole map as one 3MF (**Also one 3MF**). |
 | `terrain.max_triangles` | 3000000 | The most triangles a province STL may have. |
 
-For example, a 220 mm bed:
+For example, a border bar at least 3 mm tall:
 
 ```json
-{ "print": { "bed_mm": 220.0 } }
+{ "print": { "border_thickness_mm": 3.0 } }
 ```
 
 ---
 
 ## 8. Troubleshooting
 
-**"Pockets need the terrain built in EPSG:3347"**: set **CRS** on the STL tab
-back to EPSG:3347 and run **Reproject + Crop** again.
+**Something failed and the message is too short to help**: each window keeps a
+log in the `logs/` folder (`terrainprint.log`, `island_editor.log`,
+`terrain_editor.log`), with the full error. It can name folders on your
+computer, so read it before posting it anywhere.
+
+**"Pockets need the terrain built in EPSG:3347"** (or your project's projection):
+set **CRS** on the STL tab back to the one it names and run **Reproject + Crop** again.
 
 **"The pockets … cut through the Base"**: the pocket depth (connector
 **Height** plus **Height clear.**) must be less than **Base**. Raise **Base** or
@@ -430,8 +654,22 @@ make the connectors shallower.
 **A connector is red**: select it; the status line says which rule it breaks.
 Move, turn or shrink it until it turns back, or delete it.
 
-**A piece of bar is red**: it will not fit the bed at any angle. Add a split
-across it on the Borders tab.
+**A piece of bar is red**: it will not fit the bed at any angle. Press
+**Auto Split** on the Borders tab, or add a split across it yourself.
+
+**A bridge is dashed red**: it no longer reaches from one province to
+another. That can happen when a saved folder is loaded with different
+provinces. Remove it and draw it again.
+
+**A bridge is drawn pale**: nothing holds it. Put the provinces it joins in
+a print group.
+
+**A piece of bar is edged orange**: it holds a seam between two provinces of a
+print group but also runs along a province outside the group, so the seam
+prints loose. Split it where the group meets the outside province.
+
+**A group's 3MF loads all on one filament**: pick a project saved in Bambu
+Studio with **Bambu Settings …**, and run Process All again.
 
 **Saved borders will not load**: import the same provinces on the Import tab
 first; the borders are matched to them by name.

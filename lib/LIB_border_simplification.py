@@ -25,13 +25,97 @@ import numpy as np
 import pandas as pd
 import geopandas as gpd
 from shapely.geometry import Polygon, MultiPolygon, LineString
+import shapely
 import topojson as tp
+from scipy.spatial import cKDTree
 
 # The same two passes LIB_shared_border runs over a pair's seam, applied here
 # per arc so one definition of "printable seam" serves both.
 from lib.LIB_shared_border import _despike, _drop_short_segments
 
 log = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Making near-identical edges identical
+# ---------------------------------------------------------------------------
+
+#: Edges of two regions this close are one edge (ground metres).  Far below
+#: anything a print can show: 1 m is 0.000125 mm at 1:8,000,000.
+WELD_M = 1.0
+
+
+def weld_edges(geoms: list, tol_m: float = WELD_M) -> list:
+    """
+    ``geoms`` with the edges they share made exactly the same.
+
+    A shared arc is only found where both regions hold the very same points.
+    Each cleaned province has been to metres and back on its own, so two that
+    share a border can differ along it by a few micrometres: no arc is then
+    shared, and the border gets no corridor.
+
+    Each vertex within ``tol_m`` of one in an earlier region moves onto it.
+    Then a vertex lying on the middle of a neighbour's edge is added to that
+    edge, so both run through the same points.  A region nowhere near another
+    comes back as it was.
+    """
+    out = list(geoms)
+    done = np.empty((0, 2))
+    for i, geom in enumerate(out):
+        xy = shapely.get_coordinates(geom)
+        if len(done) and len(xy):
+            gap, nearest = cKDTree(done).query(xy, distance_upper_bound=tol_m)
+            move = np.isfinite(gap) & (gap > 0)
+            if move.any():
+                xy = xy.copy()
+                xy[move] = done[nearest[move]]
+                out[i] = shapely.set_coordinates(shapely.force_2d(geom), xy)
+        done = np.vstack([done, xy])
+    return [_with_vertices_on_edges(geom, out[:i] + out[i + 1:], tol_m)
+            for i, geom in enumerate(out)]
+
+
+def _with_vertices_on_edges(geom, others: list, tol_m: float):
+    """``geom`` with a vertex added wherever one of ``others``' lies on the
+    middle of one of its edges, to within ``tol_m``."""
+    points = [shapely.get_coordinates(other) for other in others]
+    points = np.unique(np.vstack(points), axis=0) if points \
+        else np.empty((0, 2))
+    if not len(points):
+        return geom
+    x0, y0, x1, y1 = geom.bounds
+    points = points[(points[:, 0] >= x0 - tol_m) & (points[:, 0] <= x1 + tol_m)
+                    & (points[:, 1] >= y0 - tol_m) & (points[:, 1] <= y1 + tol_m)]
+    if not len(points):
+        return geom
+    tree = shapely.STRtree(shapely.points(points))
+    changed = False
+
+    def ring(coords):
+        nonlocal changed
+        xy = np.asarray(coords)[:, :2]
+        a, b = xy[:-1], xy[1:]
+        edges = shapely.linestrings(np.stack([a, b], axis=1))
+        at, hit = tree.query(edges, predicate="dwithin", distance=tol_m)
+        if not len(at):
+            return xy
+        p, step = points[hit], b[at] - a[at]
+        clear = ((np.hypot(*(p - a[at]).T) > tol_m)
+                 & (np.hypot(*(p - b[at]).T) > tol_m))
+        at, p, step = at[clear], p[clear], step[clear]
+        if not len(at):
+            return xy
+        along = ((p - a[at]) * step).sum(axis=1) / (step ** 2).sum(axis=1)
+        order = np.lexsort((along, at))
+        changed = True
+        return np.insert(xy, at[order] + 1, p[order], axis=0)
+
+    parts = [Polygon(ring(part.exterior.coords),
+                     [ring(hole.coords) for hole in part.interiors])
+             for part in shapely.get_parts(geom)]
+    if not changed:
+        return geom
+    return parts[0] if len(parts) == 1 else MultiPolygon(parts)
 
 
 # ---------------------------------------------------------------------------

@@ -83,6 +83,62 @@ class TestDefine:
         assert line.length == pytest.approx(400 * KM, rel=0.01)
 
 
+class TestFillingGaps:
+    """Inlets where a border meets a broken coast are holes and notches in
+    the bar; the narrow ones are filled (Victoria Island, NWT / Nunavut)."""
+
+    def test_a_hole_is_filled(self):
+        bar = box(0, 0, 20, 20).difference(box(9, 9, 10, 10))
+        filled, area = BP._fill_gaps(bar, [], 1.6, 0.01)
+        assert not filled.interiors and area == pytest.approx(1.0)
+
+    def test_wide_water_is_left(self):
+        bar = box(0, 0, 20, 20).difference(box(5, 5, 15, 15))
+        filled, _ = BP._fill_gaps(bar, [], 1.6, 0.5)
+        assert filled.equals(bar)
+
+    def test_land_is_never_taken(self):
+        land = box(9, 9, 10, 10)
+        bar = box(0, 0, 20, 20).difference(land)
+        filled, area = BP._fill_gaps(bar, [land, None], 1.6, 0.01)
+        assert area == 0 and filled.intersection(land).area == 0
+
+
+class TestFillingAnInlet:
+    """Define on a border an inlet 1 mm wide all but cuts through: the bar
+    there is a strand 0.2 mm wide until the inlet is filled."""
+
+    @staticmethod
+    def _defined(fill):
+        x, y = A.bounds[2], A.bounds[1] + 25 * MPM
+        inlet = box(A.bounds[0] - 1, y, x + 0.8 * MPM, y + MPM)
+        return BP.define_borders(
+            {"A": A.difference(inlet), "B": B.difference(inlet)}, {"C": C},
+            BP.BorderSettings(gap_fill_mm=fill))
+
+    @staticmethod
+    def _solid_parts(d):
+        """The parts of the bar left once every strand under two nozzle
+        widths is gone."""
+        thinned = d.border.buffer(-0.4 * MPM)
+        return [part for part in getattr(thinned, "geoms", [thinned])
+                if part.area > MPM ** 2]
+
+    def test_unfilled_it_hangs_by_a_strand(self):
+        d = self._defined(0.0)
+        assert d.filled_mm2 == 0 and len(self._solid_parts(d)) == 2
+
+    def test_filled_it_is_one_solid_bar(self):
+        d = self._defined(1.6)
+        assert d.filled_mm2 > 0 and len(self._solid_parts(d)) == 1
+
+    def test_the_provinces_keep_their_land(self):
+        filled, bare = self._defined(1.6), self._defined(0.0)
+        for name, geom in filled.targets.items():
+            assert geom.equals(bare.targets[name])
+            assert filled.border.intersection(geom).area < 1.0
+
+
 class TestBridgingGaps:
     """A province and a surrounding region from different datasets never
     quite meet (Quebec and the US states); the corridor bridges the gap so
