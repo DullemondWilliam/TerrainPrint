@@ -5,69 +5,14 @@ Notable changes to TerrainPrint. The format follows
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-28
+
 ### Changed
 
 - **Define looks for room for a connector that does not fit.** It used to drop one
   whose place was on a bend or a stub of coast, and leave a gap. Now it slides it
   along the edge to the nearest place it fits, up to half the spacing, then tries
   it turned, then smaller. On the Canada map 250 connectors stand where 195 did.
-- **Reload Provinces starts the record of your connector changes** where a project
-  had none, so what you changed can be reviewed from then on.
-- **Border pieces share plates by their real outline** in `everything.3mf`. They
-  were laid in rows as if each filled the rectangle round it, which left most of
-  the bed empty; now one lies in the open space of another, 5 mm apart.
-- **`everything.3mf` has five Generic PLA filaments**, four for the map and one for
-  the border bar, instead of the brands in the Bambu Studio project it takes its
-  printer from. Your colours are kept.
-
-### Added
-
-- **Fill gaps**, in the Simplify box on the Borders tab. Where a border met a
-  broken coast, every inlet became a hole or a notch in the border bar: the north
-  end of the Nunavut piece was strands too thin to print. Water in the bar or along
-  its edge narrower than 1.6 mm is now filled when the borders are defined. No land
-  is taken from a province, and 0 turns it off.
-- **Auto Split**, on the Borders tab, adds the fewest splits it can find that make
-  every border piece fit the bed. It keeps clear of connectors and junctions,
-  never leaves a piece without a connector, and is one step to undo. Where one
-  more split would let the pieces pack onto a plate fewer, it adds that too. Placing a
-  split by hand no longer takes a second or more on a map with bridges.
-- **Back and Next through the phases of a project**: Inputs, Clean Up, Borders,
-  STLs. You can go on only when nothing is wrong with the phase you are in, and the
-  bar says what to put right. **Build STLs** and the STL tab wait for the same.
-- **Maps of Norway.** **Projection**, in the Print box of the project page, sets
-  the map projection a project is worked and printed in: Canada (EPSG:3347, as
-  before) or Norway (EPSG:25833). It is kept with the project. Another projection
-  in metres can be written as `crs` in `project.json`.
-- **One 3MF for the whole map.** Tick **Also one 3MF** under **Process All** and it
-  also writes `everything.3mf`, a Bambu Studio project with each province on its
-  own plate. The provinces are coloured so that no two neighbours match, in at
-  most four colours, and the border bar has a filament to itself. A province too
-  big for the bed, such as Nunavut, is parted between its islands onto as few
-  plates as they take.
-- **Whether the STLs still hold.** The project page, the STL tab and the list of
-  projects say if a project has STLs, and if they are up to date, out of date or
-  incomplete, with what has changed since. **Process All** now notes beside the
-  pieces what they were built from (`build.json`).
-- **Open Output Folder**, under **Process All** on the STL tab, shows the folder
-  the pieces are in. It works as soon as a project with STLs already built is
-  opened.
-- **An icon**, on TerrainPrint's windows and its taskbar button: a mountain in two
-  pieces joined by a dovetail. The drawings are in `assets/`.
-- **Printer settings on the Import tab.** **Bed width**, **Margin** and
-  **Nozzle** could only be changed by editing a settings file. Changing one
-  checks the border pieces and connectors against it straight away, without
-  defining the borders again.
-- **A picture behind the map.** **Import …** under **Background**, on the
-  Borders tab, lays a PNG, JPEG, WebP, BMP or TIFF under the map and draws the
-  land see-through over it. A world file beside the picture places it exactly;
-  any other is fitted round the provinces and can be moved and sized. A project
-  remembers its picture. Nothing is built from it.
-
-## 0.2.0 — 2026-12-27
-
-### Changed
-
 - **Python 3.15**, up from 3.10, which reached end of life in October 2026.
   Every dependency is re-pinned to a release with 3.15 wheels: among them
   numpy 2.5, pandas 3.1, shapely 2.2, geopandas 1.2, rasterio 1.5, trimesh 5.2
@@ -92,6 +37,48 @@ Notable changes to TerrainPrint. The format follows
   borders and STLs. It holds both editors, shows what cleaning a province
   changed, sets the print scale, and names the provinces that changed since the
   borders were made. The two editors still run on their own.
+- **Fill gaps**, in the Simplify box on the Borders tab. Where a border met a
+  broken coast, every inlet became a hole or a notch in the border bar: the north
+  end of the Nunavut piece was strands too thin to print. Water in the bar or along
+  its edge narrower than 1.6 mm is now filled when the borders are defined. No land
+  is taken from a province, and 0 turns it off.
+- **Auto Split**, on the Borders tab, adds the fewest splits it can find that make
+  every border piece fit the bed. It keeps clear of connectors and junctions,
+  never leaves a piece without a connector, and is one step to undo. Where one
+  more split would let the pieces pack onto a plate fewer, it adds that too. Placing a
+  split by hand no longer takes a second or more on a map with bridges.
+- **Back and Next through the phases of a project**: Inputs, Clean Up, Borders,
+  STLs. You can go on only when nothing is wrong with the phase you are in, and the
+  bar says what to put right. **Build STLs** and the STL tab wait for the same.
+- **Maps of Norway.** **Projection**, in the Print box of the project page, sets
+  the map projection a project is worked and printed in: Canada (EPSG:3347, as
+  before) or Norway (EPSG:25833). It is kept with the project. Another projection
+  in metres can be written as `crs` in `project.json`.
+- **One 3MF for the whole map.** Tick **Also one 3MF** under **Process All** and it
+  also writes `everything.3mf`, a Bambu Studio project with each province on its
+  own plate. The provinces are coloured so that no two neighbours match, in at
+  most four colours, and the border bar has a filament to itself. A province too
+  big for the bed, such as Nunavut, is parted between its islands onto as few
+  plates as they take. Border pieces lie in each other's open space, 5 mm apart.
+  It has five Generic PLA filaments, four for the map and one for the bar.
+- **Whether the STLs still hold.** The project page, the STL tab and the list of
+  projects say if a project has STLs, and if they are up to date, out of date or
+  incomplete, with what has changed since. **Process All** now notes beside the
+  pieces what they were built from (`build.json`).
+- **Open Output Folder**, under **Process All** on the STL tab, shows the folder
+  the pieces are in. It works as soon as a project with STLs already built is
+  opened.
+- **An icon**, on TerrainPrint's windows and its taskbar button: a mountain in two
+  pieces joined by a dovetail. The drawings are in `assets/`.
+- **Printer settings on the Import tab.** **Bed width**, **Margin** and
+  **Nozzle** could only be changed by editing a settings file. Changing one
+  checks the border pieces and connectors against it straight away, without
+  defining the borders again.
+- **A picture behind the map.** **Import …** under **Background**, on the
+  Borders tab, lays a PNG, JPEG, WebP, BMP or TIFF under the map and draws the
+  land see-through over it. A world file beside the picture places it exactly;
+  any other is fitted round the provinces and can be moved and sized. A project
+  remembers its picture. Nothing is built from it.
 - **Print groups.** Provinces can be printed together as one multi-colour
   Bambu Studio 3MF, with the border bar between them fused in rather than held
   by connectors.
@@ -105,7 +92,8 @@ Notable changes to TerrainPrint. The format follows
 - **A review of the connectors you change.** Saved borders keep where Define put
   each connector (`connector_defaults.geojson`), and
   `python -m lib.LIB_connector_overrides` says how many were kept, moved,
-  removed or added, and what those places have in common.
+  removed or added, and what those places have in common. **Reload Provinces**
+  starts that record where a project has none.
 - **A log file for each window**, in `logs/`: warnings, and the full traceback
   of the errors the windows report or that nothing caught.
 - Where the elevation model comes from (NRCan's MRDEM), with the QGIS steps
