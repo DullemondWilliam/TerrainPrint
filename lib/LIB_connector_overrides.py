@@ -72,6 +72,7 @@ class Override:
     province: str | None
     default: Site | None        #: None for one the user added
     chosen: Site | None         #: None for one removed
+    #: Slid, turned and resized this much from the default.
     moved_mm: float = 0.0
     angle_deg: float = 0.0
     scale: float = 1.0
@@ -87,8 +88,8 @@ def overrides(definition) -> list | None:
     p = d.settings.connector_params()
     mpm = p.mpm
     defaults = []
-    for x, y in d.proposed:
-        lobe = lobe_at(d.border, x, y, p)
+    for x, y, angle, scale in d.proposed:
+        lobe = lobe_at(d.border, x, y, p, angle, scale)
         defaults.append((Point(x, y), None if lobe is None
                          else owner_of(lobe, d)))
     ended = []
@@ -116,15 +117,18 @@ def overrides(definition) -> list | None:
         if i not in match:
             out.append(Override(REMOVED, side, was, None))
             continue
-        out.append(_ended(site, ended, match[i], was, at, mpm))
+        out.append(_ended(site, ended, match[i], was, at, mpm,
+                          *d.proposed[i][2:]))
     out += [_ended(site, ended, j, None, None, mpm)
             for j in range(len(ended)) if j not in taken]
     return out
 
 
-def _ended(site, ended, j, was, at, mpm) -> Override:
-    """Connector ``j`` as it ended up, from ``at`` (None if added)."""
+def _ended(site, ended, j, was, at, mpm, turn=0.0, size=1.0) -> Override:
+    """Connector ``j`` as it ended up, from ``at`` (None if added), where
+    Define had it at ``turn`` and ``size``."""
     spot, owner, angle, scale = ended[j]
+    angle, scale = angle - turn, scale / size
     now = site(spot, [q for k, (q, s, _, _) in enumerate(ended)
                       if k != j and s == owner])
     moved = 0.0 if at is None else at.distance(spot) / mpm

@@ -237,7 +237,9 @@ It lists the border settings you changed, how many connectors you kept,
 adjusted, removed and added, and how those places differ: how near a junction,
 the bar's open end or the next connector, and how much the edge bends. It changes
 nothing and sends nothing anywhere. Name project folders after the command to
-review only those.
+review only those. Borders saved before this was added have no record to compare
+with: **Reload Provinces** starts one, working out as well as it can where
+Define's connectors were.
 
 The two editors work the same way:
 
@@ -405,8 +407,11 @@ dropped.*
    (inlets in the bar narrower than this are filled, so a bar that meets a
    broken coast prints solid; 0 leaves them open).
 2. **Define** (D) simplifies every outline together, carves the corridor and
-   places the connectors. The report underneath says what it changed and what
-   it dropped.
+   places the connectors. One that does not fit its place is slid along the
+   edge to the nearest place it does, up to half the **Spacing** either way;
+   if there is none, it is turned (up to 45°), and then made smaller (down to
+   0.6). One there is still no room for is dropped. The report underneath says
+   what it changed and what it dropped.
 3. **Shape the connectors.** **Place** turns connectors on or off. **Spacing**,
    **Height**, **Depth**, **Width** and **Ratio** set their size, and
    **Clearance** and **Height clear.** set how loosely they fit their pockets.

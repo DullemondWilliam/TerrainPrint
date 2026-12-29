@@ -45,7 +45,7 @@ from lib.LIB_border_simplification import (topo_simplify_two_tolerances,
                                             weld_edges)
 from lib.LIB_border_split import bed_turn
 from lib.LIB_connector_rules import (_crowds, _near, _own_fault,
-                                     _standing_lobes)
+                                     fitted_lobes)
 from lib.LIB_project_config import build_params
 from lib.LIB_project_config import shipped as _shipped
 from lib.LIB_shared_border import _count_short, _count_spikes
@@ -345,12 +345,13 @@ class BorderDefinition:
     #: internal tolerance it can cut across a *different* arc -- an island's
     #: coast beside the seam (3.4 mm² of NWT/Nunavut at 0.5 mm).
     overlap_mm2: float = 0.0
-    lobes_dropped: int = 0         #: generated lobes the rules refused
+    lobes_dropped: int = 0         #: generated lobes there was no room for
     #: Why: fault code (see ``FAULTS``) -> how many.
     drop_reasons: dict = field(default_factory=dict)
     lobes_edited: bool = False     #: moved, added or deleted by hand since
-    #: Where Define's own connectors meet the corridor edge, as (x, y): how
-    #: :meth:`by_hand` tells them from the user's.
+    #: How Define's own connectors stand -- where they meet the corridor edge,
+    #: their turn and their size, ``(x, y, angle_deg, scale)`` as
+    #: ``lobe_pose`` has it: how :meth:`by_hand` tells them from the user's.
     placed: list = field(default_factory=list)
     #: The same, for every one Define placed, whatever became of it: what
     #: ``LIB_connector_overrides`` reads the user's changes against.  None
@@ -489,12 +490,13 @@ class BorderDefinition:
             return [True for _ in self.lobes]
         p = self.settings.connector_params()
         near = 1e-3 * p.mpm
-        spots = STRtree([Point(xy) for xy in self.placed])
+        spots = STRtree([Point(pose[:2]) for pose in self.placed])
         out = []
         for lobe in self.lobes:
             x, y, angle, scale = lobe_pose(lobe, self.border, p)
-            own = (abs(angle) < 0.05 and abs(scale - 1.0) < 1e-3
-                   and len(spots.query(Point(x, y), "dwithin", near)) > 0)
+            own = any(abs(angle - self.placed[i][2]) < 0.05
+                      and abs(scale - self.placed[i][3]) < 1e-3
+                      for i in spots.query(Point(x, y), "dwithin", near))
             out.append(not own)
         return out
 
@@ -891,11 +893,11 @@ def define_borders(targets: dict, surrounding: dict,
         lobes = generate_lobes(result.border,
                                result.land(),
                                s.connector_params())
-        result.lobes, result.drop_reasons = _standing_lobes(
+        result.lobes, result.drop_reasons = fitted_lobes(
             lobes, result, s.connector_params())
         result._passed(result.lobes)
         result.placed = [lobe_pose(lobe, result.border,
-                                   s.connector_params())[:2]
+                                   s.connector_params())
                          for lobe in result.lobes]
         result.proposed = list(result.placed)
         result.lobes_dropped = sum(result.drop_reasons.values())
@@ -1055,12 +1057,18 @@ def read_borders(folder: Path, settings: "BorderSettings | None" = None,
         if "by_hand" in frame.columns:
             p = settings.connector_params()
             result.placed = [
-                lobe_pose(lobe, border, p)[:2] for lobe, hand
+                lobe_pose(lobe, border, p) for lobe, hand
                 in zip(result.lobes, frame["by_hand"]) if not hand]
     defaults = folder / DEFAULTS_NAME
     if defaults.exists():
-        result.proposed = [(point.x, point.y) for point
-                           in read(defaults).geometry]
+        frame = read(defaults)
+        # A folder saved before 2026-12-29 has them all square and full size.
+        turns, sizes = (
+            frame[name] if name in frame.columns else [value] * len(frame)
+            for name, value in (("angle_deg", 0.0), ("scale", 1.0)))
+        result.proposed = [(point.x, point.y, float(turn), float(size))
+                           for point, turn, size
+                           in zip(frame.geometry, turns, sizes)]
     splits = folder / SPLITS_NAME
     if splits.exists():
         result.splits = [LineString(geom.coords)
@@ -1202,8 +1210,10 @@ def write_borders(definition: BorderDefinition, folder: Path) -> list:
     defaults = folder / DEFAULTS_NAME
     if d.proposed is not None:
         gpd.GeoDataFrame(
-            {"name": [f"default_{i}" for i in range(1, len(d.proposed) + 1)]},
-            geometry=[Point(xy) for xy in d.proposed], crs=d.crs,
+            {"name": [f"default_{i}" for i in range(1, len(d.proposed) + 1)],
+             "angle_deg": [round(pose[2], 3) for pose in d.proposed],
+             "scale": [round(pose[3], 4) for pose in d.proposed]},
+            geometry=[Point(pose[:2]) for pose in d.proposed], crs=d.crs,
         ).to_crs(default_crs).to_file(defaults, driver="GeoJSON")
         written.append(defaults)
     elif defaults.exists():

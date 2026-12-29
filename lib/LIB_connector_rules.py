@@ -25,13 +25,14 @@ Split out of ``UI_terrain_editor.py``.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import numpy as np
 from shapely.geometry import Point
 
-from lib.LIB_border_connectors import (ConnectorParams, _polys, lobe_at,
-                                       lobe_pose)
+from lib.LIB_border_connectors import (ConnectorParams, _lobe_on_ring, _polys,
+                                       _rings, lobe_at, lobe_pose)
 
 if TYPE_CHECKING:                      # the plan imports these rules
     from lib.LIB_border_plan import BorderDefinition, BorderSettings
@@ -92,6 +93,15 @@ FAULT_COUNTS = {
     "on_split": "sat on a split",
     "thin": "were too thin to print",
 }
+
+
+#: Where Define looks for room when a connector does not fit its place: along
+#: the edge in steps this long (mm), up to half the spacing either way; then
+#: turned, by these degrees; then smaller, by these factors.  The order people
+#: put them in by hand: most were slid a little, some turned, few shrunk.
+FIT_STEP_MM = 0.5
+FIT_TURNS_DEG = (0.0, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0)
+FIT_SCALES = (1.0, 0.8, 0.6)
 
 
 #: How much of a connector's root must stay in the corridor, as a fraction of
@@ -289,19 +299,108 @@ def _standing_lobes(lobes, definition, p: ConnectorParams, beside=()):
     allowed: a connector turned past about 18 degrees puts its root corner
     over the line by design, and the bar it sits in is one piece.
     """
-    land = definition.land()
-    line = definition.border_line()
+    kept, refused = _sorted_lobes(lobes, definition, p, beside)
+    return kept, _counted(refused)
+
+
+def _counted(refused) -> dict:
+    """``{fault code: count}`` of ``(lobe, code)`` pairs."""
+    reasons = {}
+    for _, code in refused:
+        reasons[code] = reasons.get(code, 0) + 1
+    return reasons
+
+
+def _sorted_lobes(lobes, definition, p, beside=()) -> tuple:
+    """:func:`_standing_lobes`, with each refused one beside its fault code."""
+    land, line = definition.land(), definition.border_line()
     beside = list(beside)
-    kept, reasons = [], {}
+    kept, refused = [], []
     for lobe in lobes:
         code = _fault(lobe, definition, beside + kept, p, land)
         if not code and line is not None and lobe.intersects(line):
             code = "crosses_line"
         if code:
-            reasons[code] = reasons.get(code, 0) + 1
+            refused.append((lobe, code))
         else:
             kept.append(lobe)
-    return kept, reasons
+    return kept, refused
+
+
+def fitted_lobes(lobes, definition, p: ConnectorParams) -> tuple:
+    """
+    The generated ``lobes`` as Define places them: ``(kept, {fault code:
+    count})``, the count being of those no room was found for.
+
+    Those that may stand where they were spaced do (:func:`_standing_lobes`).
+    Then each that may not is slid along its edge to the nearest place it
+    fits, up to half the spacing either way, and never nearer than that to
+    another on the same edge; if there is none, the same turned, and then
+    smaller.  A place refused is mostly a bend or a stub of coast a millimetre
+    or two away from room enough.
+    """
+    kept, refused = _sorted_lobes(lobes, definition, p)
+    if not refused:
+        return kept, {}
+    rings = _rings(definition.corridor())
+    line = definition.border_line()
+
+    def along(lobe) -> tuple:
+        x, y, _, _ = lobe_pose(lobe, definition.corridor(), p)
+        at = Point(x, y)
+        n = min(range(len(rings)), key=lambda k: rings[k].distance(at))
+        return n, rings[n].project(at)
+
+    held = [along(lobe) for lobe in kept]
+    left = []
+    for lobe, code in refused:
+        n, s = along(lobe)
+        found = _room(rings[n], s, [at for k, at in held if k == n],
+                      definition, kept, line, p)
+        if found is None:
+            left.append((lobe, code))
+        else:
+            kept.append(found[0])
+            held.append((n, found[1]))
+    return kept, _counted(left)
+
+
+def _room(ring, s, taken, definition, kept, line, p):
+    """The connector that fits nearest ``s`` metres along ``ring`` and where
+    along it, or None.  ``taken`` is where others on it are."""
+    half = p.spacing_mm * p.mpm / 2
+    # The rules measure whole provinces; only what is near can matter.
+    at = ring.interpolate(s)
+    size = (p.reach_mm + p.overlap_mm + p.mouth_mm + p.clearance_mm) * p.mpm
+    window = at.buffer(half + 3 * size, cap_style="square")
+    near = replace(
+        definition, border=definition.corridor().intersection(window),
+        bridges=[], lobes=[], targets={
+            name: geom.intersection(window)
+            for name, geom in definition.targets.items()
+            if geom is not None and geom.intersects(window)})
+    others = [lobe for lobe in kept
+              if lobe.distance(at) <= half + 2 * size]
+    land = near.land()
+    line = None if line is None else line.intersection(window)
+    steps = int(half / (FIT_STEP_MM * p.mpm))
+    places = []
+    for k in range(steps + 1):
+        for way in ((1, -1) if k else (1,)):
+            to = (s + way * k * FIT_STEP_MM * p.mpm) % ring.length
+            apart = (abs(to - other) for other in taken)
+            if all(min(gap, ring.length - gap) >= half * (1 - 1e-9)
+                   for gap in apart):
+                places.append(to)
+    for scale in FIT_SCALES:
+        for turn in FIT_TURNS_DEG:
+            for to in places:
+                lobe = _lobe_on_ring(ring, to, near.border, p, turn, scale)
+                if lobe is None or (line is not None and lobe.intersects(line)):
+                    continue
+                if not _fault(lobe, near, others, p, land):
+                    return lobe, to
+    return None
 
 
 # ---------------------------------------------------------------------------

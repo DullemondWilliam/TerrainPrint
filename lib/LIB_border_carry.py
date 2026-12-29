@@ -30,7 +30,8 @@ from shapely import affinity
 from shapely.geometry import LineString, Point
 
 from lib.LIB_border_bar import split_at
-from lib.LIB_border_connectors import lobe_at, lobe_pose
+from lib.LIB_border_connectors import (_rings, generate_lobes, lobe_at,
+                                       lobe_pose)
 from lib.LIB_border_plan import (EPSG_WORKING, PrintGroup, bridge_shape,
                                  define_borders)
 from lib.LIB_connector_rules import _standing_lobes, owner_of
@@ -43,6 +44,10 @@ _CROSSING_FRAC = 0.9
 #: How much bigger the piece under a removal may be than the one taken out.
 #: Past this a split beside it has gone, and more bar would go than was asked.
 _PIECE_GROWTH = 1.5
+#: Two connectors are in one of Define's rows if they are a whole number of
+#: spacings apart, up to this many, to within this (mm).
+_ROW_REACH = 3
+_ROW_MM = 0.12
 
 
 @dataclass(frozen=True)
@@ -116,7 +121,7 @@ def carry_over(old, new) -> CarryReport:
         new.lobes = by_hand + kept
         added = _stand(_wanted(fresh, old, new, gaps), new)
         new.lobes = new.lobes + added
-        new.placed = [_anchor(lobe, new) for lobe in kept + added]
+        new.placed = [_pose(lobe, new) for lobe in kept + added]
         new.proposed = _proposed(old, new)
         removals_lost = _carry_removals(old, new)
     return CarryReport(
@@ -135,10 +140,15 @@ def _reach_m(definition) -> float:
     return FOLLOW_WIDTHS * s.width_mm * s.mpm
 
 
+def _pose(lobe, definition) -> tuple:
+    """Where ``lobe`` meets the corridor edge, its turn and its size."""
+    return lobe_pose(lobe, definition.corridor(),
+                     definition.settings.connector_params())
+
+
 def _anchor(lobe, definition) -> tuple:
     """Where ``lobe`` meets the corridor edge."""
-    return lobe_pose(lobe, definition.corridor(),
-                     definition.settings.connector_params())[:2]
+    return _pose(lobe, definition)[:2]
 
 
 def _direction(lobe) -> tuple:
@@ -237,22 +247,76 @@ def _wanted(fresh, old, new, gaps) -> list:
 
 
 def _proposed(old, new):
-    """Where Define's connectors were before anyone touched them: those now
+    """How Define's connectors stood before anyone touched them: those now
     standing, and those of ``old`` that were taken away or moved by hand,
-    where their edge is still there.  None if ``old`` did not record them."""
+    where their edge is still there."""
     if old.proposed is None:
-        return None
+        return _presumed(old, new)
     near = 1e-3 * old.settings.mpm
     p = old.settings.connector_params()
     standing = [Point(xy) for xy in old.placed_now()]
     out = list(new.placed)
-    for x, y in old.proposed:
+    for x, y, angle, scale in old.proposed:
         if any(Point(x, y).distance(spot) <= near for spot in standing):
             continue                    # Define's still: in new.placed, if kept
-        lobe = lobe_at(old.border, x, y, p)
+        lobe = lobe_at(old.border, x, y, p, angle, scale)
         moved = None if lobe is None else _follow(lobe, old, new)
         if moved is not None:
-            out.append(_anchor(moved, new))
+            out.append(_pose(moved, new))
+    return out
+
+
+def _presumed(old, new) -> list:
+    """The same for an ``old`` that never recorded them, so that the record
+    starts here: its connectors still in Define's even rows, and where there
+    are none of those, what Define placed when ``old`` was made.  That was
+    before it looked for room (:func:`fitted_lobes`), and one it finds room
+    for only now was never there to be taken away.
+
+    The rows are counted off from wherever an edge begins, so on a coast
+    changed since they start elsewhere: today's alone would have every
+    connector moved."""
+    if not new.settings.connectors:
+        return []
+    rows = [moved for lobe in _in_rows(old)
+            if (moved := _follow(lobe, old, new)) is not None]
+    held = [(owner_of(lobe, new), Point(_anchor(lobe, new))) for lobe in rows]
+    half = new.settings.lobe_spacing_mm * new.settings.mpm / 2
+    p = new.settings.connector_params()
+    out = [_pose(lobe, new) for lobe in rows]
+    spaced = generate_lobes(new.border, new.land(), p)
+    for lobe in _standing_lobes(spaced, new, p)[0]:
+        owner, at = owner_of(lobe, new), Point(_anchor(lobe, new))
+        if not any(side == owner and spot.distance(at) < half
+                   for side, spot in held):
+            out.append(_pose(lobe, new))
+    return out
+
+
+def _in_rows(definition) -> list:
+    """The connectors as Define spaces them: square, full size, and a whole
+    number of spacings along the edge from another such."""
+    p = definition.settings.connector_params()
+    spacing, near = p.spacing_mm * p.mpm, _ROW_MM * p.mpm
+    rings = _rings(definition.corridor())
+    on = {}
+    for lobe in definition.lobes:
+        x, y, angle, scale = _pose(lobe, definition)
+        if abs(angle) > 0.5 or abs(scale - 1) > 0.01:
+            continue
+        at = Point(x, y)
+        ring = min(range(len(rings)), key=lambda k: rings[k].distance(at))
+        on.setdefault(ring, []).append((rings[ring].project(at), lobe))
+    out = []
+    for ring, row in on.items():
+        length = rings[ring].length
+        for s, lobe in row:
+            apart = (abs(s - other) for other, one in row if one is not lobe)
+            apart = [min(gap, length - gap) for gap in apart]
+            if any(0.5 < gap / spacing < _ROW_REACH + 0.5
+                   and abs(gap - round(gap / spacing) * spacing) <= near
+                   for gap in apart):
+                out.append(lobe)
     return out
 
 

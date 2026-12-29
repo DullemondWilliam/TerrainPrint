@@ -5,13 +5,14 @@ What the user changed of the connectors Define placed, read off a saved folder.
 """
 
 import copy
+import json
 
 import pytest
 from shapely.geometry import box
 
 from lib import LIB_border_plan as BP
 from lib import LIB_connector_overrides as O
-from lib.LIB_border_carry import _anchor, redefine_borders
+from lib.LIB_border_carry import _anchor, _pose, redefine_borders
 from lib.LIB_connector_rules import place_connector
 
 S = BP.BorderSettings()
@@ -99,6 +100,44 @@ def test_a_folder_from_before_is_unknown_not_unchanged(edited, tmp_path):
     BP.write_borders(edited, tmp_path)
     (tmp_path / BP.DEFAULTS_NAME).unlink()
     assert O.overrides(BP.read_borders(tmp_path)) is None
+
+
+def test_a_reload_starts_the_record_of_one_without(edited, made, tmp_path):
+    """And counts as the user's only what they changed, on a map where Define
+    places them as it did then."""
+    BP.write_borders(edited, tmp_path)
+    (tmp_path / BP.DEFAULTS_NAME).unlink()
+    new, _ = redefine_borders(MAP, {}, S, BP.read_borders(tmp_path))
+    assert counts(O.overrides(new)) == counts(O.overrides(edited))
+    BP.write_borders(new, tmp_path)
+    assert O.overrides(BP.read_borders(tmp_path)) is not None
+
+
+def test_one_define_turned_and_shrank_is_kept_not_adjusted(made, tmp_path):
+    """The default is the pose it was given, not square and full size."""
+    d = copy.copy(made)
+    x, y = _anchor(made.lobes[0], made)
+    d.lobes = [place_connector(made, x, y, ignore=0, angle_deg=30, scale=0.8,
+                               allow_faults=True)[0]] + made.lobes[1:]
+    d.placed = d.proposed = [_pose(lobe, d) for lobe in d.lobes]
+    BP.write_borders(d, tmp_path)
+    back = BP.read_borders(tmp_path)
+    assert not any(back.by_hand())
+    assert counts(O.overrides(back))["kept"] == len(d.lobes)
+    again, _ = redefine_borders(MAP, {}, S, back)
+    assert not any(again.by_hand())
+    assert counts(O.overrides(again))["kept"] == len(d.lobes)
+
+
+def test_a_record_without_turns_reads_as_square(made, tmp_path):
+    BP.write_borders(made, tmp_path)
+    path = tmp_path / BP.DEFAULTS_NAME
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for feature in data["features"]:
+        del feature["properties"]["angle_deg"], feature["properties"]["scale"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert counts(O.overrides(BP.read_borders(tmp_path)))["kept"] \
+        == len(made.lobes)
 
 
 def test_changed_settings_leave_the_printer_out():

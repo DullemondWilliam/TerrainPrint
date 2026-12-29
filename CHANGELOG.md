@@ -7,6 +7,12 @@ Notable changes to TerrainPrint. The format follows
 
 ### Changed
 
+- **Define looks for room for a connector that does not fit.** It used to drop one
+  whose place was on a bend or a stub of coast, and leave a gap. Now it slides it
+  along the edge to the nearest place it fits, up to half the spacing, then tries
+  it turned, then smaller. On the Canada map 250 connectors stand where 195 did.
+- **Reload Provinces starts the record of your connector changes** where a project
+  had none, so what you changed can be reviewed from then on.
 - **Border pieces share plates by their real outline** in `everything.3mf`. They
   were laid in rows as if each filled the rectangle round it, which left most of
   the bed empty; now one lies in the open space of another, 5 mm apart.

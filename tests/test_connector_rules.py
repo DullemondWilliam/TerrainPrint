@@ -16,7 +16,7 @@ from shapely.geometry import box
 
 from lib import LIB_border_plan as BP
 from lib import LIB_connector_rules as CR
-from lib.LIB_border_connectors import lobe_at
+from lib.LIB_border_connectors import lobe_at, lobe_pose
 
 KM = 1000.0
 MPM = BP.BorderSettings().mpm
@@ -89,6 +89,54 @@ class TestStandingLobes:
         kept, reasons = CR._standing_lobes([free, free, coast], defined, p)
         assert kept == [free]
         assert reasons == {"crowded": 1, "escapes": 1}
+
+
+class TestFittedLobes:
+    """Define looks for room near a place a connector does not fit."""
+
+    #: A province with a bay in its edge at 50 mm along the seam.
+    @staticmethod
+    def _seam(*bays):
+        s = BP.BorderSettings()
+        mm = s.mpm
+        east = box(0, 0, 60 * mm, 100 * mm)
+        for y0, y1 in bays:
+            east = east.difference(box(1.5 * mm, y0 * mm, 9 * mm, y1 * mm))
+        west = box(-60 * mm, 0, 0, 100 * mm)
+        d = BP.BorderDefinition(
+            settings=s, targets={"E": east.difference(box(-mm, 0, mm, 1e9)),
+                                 "W": west.difference(box(-mm, 0, mm, 1e9))},
+            simplified={}, border=box(-mm, 0, mm, 100 * mm))
+        return d, s.connector_params(), mm
+
+    def test_one_that_fits_stays_where_it_was_spaced(self):
+        d, p, mm = self._seam()
+        lobe = lobe_at(d.border, mm, 50 * mm, p)
+        assert CR.fitted_lobes([lobe], d, p) == ([lobe], {})
+
+    def test_one_that_does_not_slides_the_least_it_can(self):
+        d, p, mm = self._seam((49, 52))
+        lobe = lobe_at(d.border, mm, 50 * mm, p)
+        kept, reasons = CR.fitted_lobes([lobe], d, p)
+        _, y, angle, scale = lobe_pose(kept[0], d.border, p)
+        assert reasons == {} and len(kept) == 1
+        assert 45 < y / mm < 49 and angle == pytest.approx(0, abs=1e-6)
+        assert scale == pytest.approx(1)
+        assert not CR._fault(kept[0], d, [], p, d.land())
+
+    def test_not_past_half_the_spacing_and_then_it_is_counted(self):
+        d, p, mm = self._seam((30, 70))
+        lobe = lobe_at(d.border, mm, 50 * mm, p)
+        kept, reasons = CR.fitted_lobes([lobe], d, p)
+        assert kept == [] and sum(reasons.values()) == 1
+
+    def test_nor_up_against_its_neighbour(self):
+        d, p, mm = self._seam((49, 52))
+        half = p.spacing_mm / 2
+        lobes = [lobe_at(d.border, mm, y * mm, p) for y in (43, 50)]
+        kept, _ = CR.fitted_lobes(lobes, d, p)
+        ys = [lobe_pose(lobe, d.border, p)[1] / mm for lobe in kept]
+        assert len(ys) == 2 and ys[1] - ys[0] >= half - 1e-6
 
 
 class TestMovingOne:
